@@ -41,6 +41,7 @@ function configure(overrides: Partial<ExtensionConfiguration> = {}): ExtensionCo
     showHistory: true,
     claudeStatusLineFile: "",
     claudeUsageCacheFallback: true,
+    codexSessionLogFallback: true,
     theme: "dark",
     ...overrides,
   };

@@ -2,7 +2,7 @@
 
 See Claude Code, Codex, and Antigravity usage, reset times, and pace directly in the VS Code status bar.
 
-Usage is read at the account level, not inferred from local activity, so activity from other machines, terminals, and editors is included. When the Claude usage service fails, the last account reading Claude Code itself left on this machine can stand in, marked with its age; see [When the usage service fails](#when-the-usage-service-fails).
+Usage is read at the account level, not inferred from local activity, so activity from other machines, terminals, and editors is included. When a live read fails, the last account reading the agent itself left on this machine can stand in, marked with its age; see [When the usage service fails](#when-the-usage-service-fails) for Claude Code and [When Codex cannot be read](#when-codex-cannot-be-read).
 
 No configuration is required. All three providers are enabled by default, an item appears for each agent found on this machine, and readings refresh automatically. See [Which items appear](#which-items-appear).
 
@@ -136,6 +136,7 @@ Run **Agent Usage Bar: Open settings**, or click any status bar item and pick **
 | `agentUsageBar.refreshIntervalSeconds` | `300` | Background refresh interval, clamped to 30–3600. |
 | `agentUsageBar.claude.usageCacheFallback` | `true` | While the Claude usage service fails, show the reading Claude Code saved; see [When the usage service fails](#when-the-usage-service-fails). |
 | `agentUsageBar.claude.statusLineFile` | `""` | A file a Claude Code status line script writes the limits to; empty is off. |
+| `agentUsageBar.codex.sessionLogFallback` | `true` | While Codex cannot be read, show the limits it last recorded in its session logs; see [When Codex cannot be read](#when-codex-cannot-be-read). |
 
 In `compact` mode, the item normally shows the shortest window. If a longer window triggers a warning or error color, it is shown instead so the highlighted state has a visible cause. A warning suppressed by `overPace` does not make the item switch windows.
 
@@ -177,7 +178,17 @@ Account usage cannot be calculated reliably from activity on one machine, so the
 
 ### Codex
 
-The extension starts `codex app-server` and requests usage over JSON-RPC through stdin and stdout. Codex manages and refreshes its own credentials, so this extension never reads or handles a Codex token. `~/.codex/auth.json` remains outside the boundary, and `npm run audit:bundle` fails if that path appears in the shipped bundle. If the CLI cannot be found or is signed out, the status item reports that state instead of inferring usage from local files.
+The extension starts `codex app-server` and requests usage over JSON-RPC through stdin and stdout. Codex manages and refreshes its own credentials, so this extension never reads or handles a Codex token. `~/.codex/auth.json` remains outside the boundary, and `npm run audit:bundle` fails if that path appears in the shipped bundle. If the CLI cannot be found or is signed out, the status item reports that state, beneath the limits Codex last recorded on this machine when there are any.
+
+#### When Codex cannot be read
+
+If the Codex CLI cannot be started, is signed out, or does not answer, the item can show the limits Codex itself last recorded instead of keeping an old reading or showing nothing. Codex writes the account's 5-hour and weekly percentages into its session log beside every token count, as the service gave them to it. They are figures for your account, not an estimate from local activity, and reading them makes no request.
+
+- They are used only while the read from the app server fails, under the same rules as for Claude Code: a reading from the app server less than ten minutes old is never displaced, otherwise the later of the two is shown. The tooltip says _From Codex session logs_ with the time Codex recorded the figures, above the failure.
+- Only a log written for the account Codex last reported is used. Each session log starts by naming the account it was written for, and the app server names the account with every reading, so a log from another account on this machine is skipped. That id is kept with the last reading; until one reading has succeeded in this VS Code profile, no account is known and no log is used.
+- The logs are under `~/.codex/sessions`, and are opened only after a failed read: newest first, stopping as soon as an older log cannot hold a later record. From a log's first line only the account id is taken. From a later line that records limits, only its time and, for the main Codex limit, each window's `used_percent`, `window_minutes`, and `resets_at`. Nothing else is read out of a line, and nothing is kept but the reading shown.
+- Codex compresses a log with zstd once its session ends. Reading a compressed log needs Node.js 22.15 or later in VS Code (see **Help > About**); with an older one, only the log of a session still in progress is read.
+- The log format is not documented by OpenAI and can change with any Codex update. Set `agentUsageBar.codex.sessionLogFallback` to `false` in your user settings to stop the logs being used for the status item; it is a machine setting, so a workspace cannot turn it back on.
 
 ### Antigravity
 
@@ -326,14 +337,14 @@ Only the terminal CLI runs status line commands. The Claude Code extension for V
 
 The extension watches `~/.codex/sessions` and `~/.claude/projects` for the fact that a `.jsonl` file changed, and `~/.gemini/antigravity/conversations` for the fact that any file in it changed. After the writes settle, that change requests a usage refresh. Antigravity's conversation files are never opened by this extension itself; see [Antigravity conversations](#antigravity-conversations) for what its hub is asked.
 
-**The Claude Code and Codex transcripts are also read, for the daily activity strip only.** They contain your prompts and your code, so what is taken out of them is worth stating exactly. Each line is parsed as JSON and one of two things is kept:
+**The Claude Code and Codex transcripts are also read, for the daily activity strip, and Codex's for the status item while Codex cannot be read.** They contain your prompts and your code, so what is taken out of them is worth stating exactly. Each line is parsed as JSON and one of two things is kept for the strip:
 
 | Provider | What is taken |
 | --- | --- |
 | Codex | The timestamp and `used_percent` of the weekly window that Codex records beside every token count. |
 | Claude Code | The timestamp, the message id, and the input, output, and cache-creation token counts of an assistant message. |
 
-Nothing else is read out of a parsed line, and no message, prompt, file path, or file content is kept, stored, logged, or shown. The daily totals that result are numbers per calendar day, and they are the only thing derived from a transcript that outlives the scan. Setting `agentUsageBar.showHistory` to `false` stops the extension from opening these files at all; the watching described above continues, because that is what keeps the live reading current.
+Nothing else is read out of a parsed line, and no message, prompt, file path, or file content is kept, stored, logged, or shown. The daily totals that result are numbers per calendar day, and they are the only thing derived from a transcript that outlives the scan. Setting `agentUsageBar.showHistory` to `false` stops the extension from opening these files for the strip; the watching described above continues, because that is what keeps the live reading current. What the status item takes from Codex's logs is described under [When Codex cannot be read](#when-codex-cannot-be-read), and `agentUsageBar.codex.sessionLogFallback` set to `false` stops that; with both off, no transcript is opened.
 
 A first scan reads every transcript once. Later scans read only files modified since the last one, which is normally the session currently being written, and no scan runs within two minutes of another window's.
 
@@ -354,7 +365,7 @@ The shipped text leaves two things for code review to establish. The URL allowli
 It persists exactly three things, all through VS Code's own APIs:
 
 - Your settings, when you toggle a provider from the menu.
-- The last usage reading, so the other windows can show it — percentages, reset times, window lengths, and the plan name.
+- The last usage reading, so the other windows can show it — percentages, reset times, window lengths, the plan name, and for Codex the id of the account it belongs to.
 - One number per calendar day per provider, for the daily activity strip, kept for sixty days.
 
 No stored value contains a token, prompt, or file content. The extension has no telemetry, runtime dependency, custom credential path, or custom update mechanism. No prompt, source code, or file content is sent anywhere.

@@ -32,6 +32,7 @@ import { scanClaudeHistory } from "./providers/claude/claude-history";
 import { claudeDirectory, claudeSessionsPath, claudeStateFile } from "./providers/claude/claude";
 import { CodexAppServer, INSTALL_REMEDY, launchCodex } from "./providers/codex/codex-appserver";
 import { scanCodexHistory } from "./providers/codex/codex-history";
+import { readCodexSessionLog } from "./providers/codex/codex-session-log";
 import { codexDirectory, codexSessionsPath } from "./providers/codex/codex";
 import { openSettings, showMenu } from "./ui/menu";
 import {
@@ -93,6 +94,13 @@ const claudeFallback: FallbackPort = {
   }),
 };
 
+const codexFallback: FallbackPort = {
+  read: async (configuration, live) =>
+    configuration.codexSessionLogFallback ? readCodexSessionLog(live) : null,
+  // The usage watcher already reads again when a log is written, and the disk follows a failed read.
+  watcher: { start: () => {}, stop: () => {}, dispose: () => {} },
+};
+
 function providers(onCodexPush: () => void): ProviderPort[] {
   const claudeWatcher = new FileWatcher({
     directory: claudeSessionsPath(),
@@ -142,6 +150,7 @@ function providers(onCodexPush: () => void): ProviderPort[] {
           codexDirectory(),
         ),
       watcher: codexWatcher,
+      fallback: codexFallback,
       stop: () => codexAppServer?.stop(),
       dispose: () => codexAppServer?.dispose(),
     },

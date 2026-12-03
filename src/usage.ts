@@ -15,7 +15,8 @@ export type SnapshotSource =
   | "antigravity-hub"
   /** Read from disk by each window while the live read fails; never stored in shared state. */
   | "claude-status-line"
-  | "claude-usage-cache";
+  | "claude-usage-cache"
+  | "codex-session-log";
 
 /** A reading older than this is marked as old, and a reading from disk may then take its place. */
 export const STALE_AFTER_MS = 10 * 60_000;
@@ -40,6 +41,8 @@ export interface UsageSnapshot {
   creditsExpireAt?: Date | null;
   fetchedAt: Date;
   source: SnapshotSource;
+  /** The account the reading belongs to, where the provider names it; a log is matched against it. */
+  account?: string | null;
 }
 
 /** A new snapshot or the reason it is unavailable. Failures retain the last good snapshot. */

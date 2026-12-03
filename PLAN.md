@@ -1,6 +1,6 @@
 # Plan: fallback readings when a live usage read fails
 
-Status: phase 2 implemented, with Claude Code's usage cache as a second source; phases 1 and 3 not started. Delete this file once the phases below have landed or been dropped, after moving anything that still constrains the code into CONTRIBUTING.md or the README.
+Status: phases 1 and 2 implemented, phase 2 with Claude Code's usage cache as a second source; phase 3 not started. Delete this file once the phases below have landed or been dropped, after moving anything that still constrains the code into CONTRIBUTING.md or the README.
 
 ## Goal
 
@@ -52,6 +52,8 @@ Facts the phases depend on, as of 0.5.4:
   - line 267: "The Anthropic usage and profile endpoints are the extension's only remote network targets." and "performs no direct filesystem writes".
 
 ## Phase 1: Codex session-log fallback
+
+Implemented in `src/providers/codex/codex-session-log.ts` as a second fallback port, on phase 2's pattern rather than steps 5-7: a log reading never enters shared state, so turning the setting off needs no filtering. Decided on 2026-12-03: the setting defaults to on (open question 2), and with no account known, because no live read has succeeded in the profile, no log is used. The account is the `accountId` that `account/rateLimits/read` returns, kept on the snapshot and in shared state; it matched `creator_account_id` on the test machine. `.jsonl.zst` is read when the runtime has `createZstdDecompress`. Only records whose `limit_id` is `codex` or absent are taken: the logs also hold a rarer `premium` limit. Still open: the end-to-end check under **Done when**. Found on the way and left alone: the activity strip still reads only `.jsonl`, and `codexSample` does not filter `limit_id`.
 
 **Behaviour.** When the live Codex read returns `unavailable`, read the newest `rate_limits` record under `~/.codex/sessions` and, if it is newer than the snapshot already held, publish it as the snapshot. The failure message stays in the tooltip beneath it, so the reader sees both what went wrong and the number Codex last recorded.
 
@@ -125,7 +127,7 @@ If it goes ahead anyway:
 ## Open questions
 
 1. Fork or upstream. The README presents "no inference from local files" as a deliberate choice. Phase 1 contradicts it, phase 2 less so, phase 3 widens the network boundary. Open an issue upstream with phases 1 and 2 before writing code meant for a pull request; keep phase 3 fork-only if it happens at all.
-2. Should phase 1's setting default to on? On keeps the item useful for people who only have the Codex desktop app or a broken CLI; off keeps today's promise for anyone who relies on it.
+2. Answered 2026-12-03: on. Should phase 1's setting default to on? On keeps the item useful for people who only have the Codex desktop app or a broken CLI; off keeps today's promise for anyone who relies on it.
 3. Should a fresh status line file (phase 2) be allowed to replace a scheduled endpoint read, not only back up a failed one? It would cut requests, but it is only as fresh as the last Claude Code reply in a terminal.
 4. Answered: the VS Code Claude Code extension does not run `statusLine`, so `cachedUsageUtilization` in `~/.claude.json` now backs up phase 2; see its note.
 5. Phase 3: go or drop, after re-reading the terms.

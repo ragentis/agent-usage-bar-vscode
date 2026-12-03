@@ -32,6 +32,7 @@ function configure(overrides: Partial<ExtensionConfiguration> = {}): ExtensionCo
     showHistory: true,
     claudeStatusLineFile: "",
     claudeUsageCacheFallback: true,
+    codexSessionLogFallback: true,
     theme: "dark",
     ...overrides,
   };
@@ -51,6 +52,7 @@ test("only source settings trigger a provider read", () => {
     true,
   );
   expect(fallbackChanged(configure(), configure({ claudeUsageCacheFallback: false }))).toBe(true);
+  expect(fallbackChanged(configure(), configure({ codexSessionLogFallback: false }))).toBe(true);
   expect(fallbackChanged(configure(), configure({ claudeEnabled: true }))).toBe(false);
   expect(configurationEffect(configure(), configure({ antigravityEnabled: false }))).toBe(
     "refresh",
@@ -121,6 +123,7 @@ test("an unset section is the manifest's defaults, whole", () => {
     showHistory: true,
     claudeStatusLineFile: "",
     claudeUsageCacheFallback: true,
+    codexSessionLogFallback: true,
     theme: "dark",
   });
 });

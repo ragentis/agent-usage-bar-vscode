@@ -29,6 +29,7 @@ export interface ExtensionConfiguration {
   /** As the user typed it; `claude-fallback.ts` resolves it to a path. Empty is off. */
   claudeStatusLineFile: string;
   claudeUsageCacheFallback: boolean;
+  codexSessionLogFallback: boolean;
   theme: ThemeKind;
 }
 
@@ -126,6 +127,7 @@ export function resolveConfiguration(
     showHistory: read("showHistory", true),
     claudeStatusLineFile: text(read("claude.statusLineFile", "")),
     claudeUsageCacheFallback: read("claude.usageCacheFallback", true),
+    codexSessionLogFallback: read("codex.sessionLogFallback", true),
     theme,
   };
 }
@@ -149,6 +151,7 @@ const PRESENTATION_KEYS = [
 const FALLBACK_KEYS = [
   "claudeStatusLineFile",
   "claudeUsageCacheFallback",
+  "codexSessionLogFallback",
 ] as const satisfies readonly (keyof ExtensionConfiguration)[];
 
 /**

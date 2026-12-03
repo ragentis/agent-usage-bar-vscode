@@ -35,6 +35,7 @@ const SETTINGS: ExtensionConfiguration = {
   showHistory: true,
   claudeStatusLineFile: "",
   claudeUsageCacheFallback: true,
+  codexSessionLogFallback: true,
   theme: "dark",
 };
 
@@ -596,9 +597,12 @@ interface Disk {
 function fakeFallback(disk: Disk = { reading: null, gate: null }) {
   let changed: (() => void) | null = null;
   const counts = { read: 0 };
+  /** The live reading each disk read was handed. */
+  const lives: (UsageSnapshot | null)[] = [];
   const port: FallbackPort = {
-    read: async (configuration) => {
+    read: async (configuration, live) => {
       counts.read += 1;
+      lives.push(live);
       const seen = configuration.claudeUsageCacheFallback ? disk.reading : null;
       await disk.gate;
       return seen;
@@ -612,6 +616,7 @@ function fakeFallback(disk: Disk = { reading: null, gate: null }) {
   return {
     port,
     counts,
+    lives,
     disk,
     leave: (left: UsageSnapshot | null) => void (disk.reading = left),
     changed: () => changed?.(),
@@ -677,6 +682,43 @@ test("a later reading from disk waits until the live one is old, then shows with
   expect(window.counts.read).toBe(2);
   expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(33);
   expect(window.last()?.message).toBe("The usage service answered 503.");
+});
+
+test("the disk is read with the live reading held, which names the account to match", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({ fallback: disk.port });
+  window.bar.start();
+  await flush();
+  expect(disk.lives).toEqual([]);
+
+  await vi.advanceTimersByTimeAsync(61_000);
+  window.answers(() => Promise.resolve(down));
+  await window.bar.refresh({ force: true });
+  expect(disk.lives.map((live) => live?.windows[0]?.usedPercent)).toEqual([5]);
+});
+
+test("a reading from disk for another account than the live one is not shown", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({
+    fallback: disk.port,
+    settings: { refreshIntervalSeconds: 3_600 },
+  });
+  window.answers(() =>
+    Promise.resolve({ status: "ok", snapshot: { ...snapshot(5), account: "ours" } }),
+  );
+  window.bar.start();
+  await flush();
+  await vi.advanceTimersByTimeAsync(11 * 60_000);
+  // Later than the live reading, which is now old enough to give way to it.
+  disk.leave({ ...leftBehind(33, 0), account: "theirs" });
+  window.answers(() => Promise.resolve(down));
+  await window.bar.refresh({ force: true });
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(5);
+
+  disk.leave({ ...leftBehind(33, 0), account: "ours" });
+  disk.changed();
+  await flush();
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(33);
 });
 
 test("a reading that is gone from disk, or now belongs to another account, stops being shown", async () => {
