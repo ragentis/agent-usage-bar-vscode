@@ -562,12 +562,19 @@ test("a sign-in that cannot work is not spent on a request", async () => {
   const expired = refusal(await fetchClaudeUsage(await signedIn(Date.now() - 1)));
   expect(expired.message).toMatch(/expired/);
 
-  const missing = refusal(
-    await fetchClaudeUsage([fileSource(await fs.mkdtemp(path.join(os.tmpdir(), "empty-")))]),
-  );
+  const empty = [fileSource(await fs.mkdtemp(path.join(os.tmpdir(), "empty-")))];
+  // A token in the developer's own environment would change the message.
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "");
+  const missing = refusal(await fetchClaudeUsage(empty));
   expect(missing.message).toMatch(/No Claude Code sign-in/);
   expect(missing.absent).toBe(true);
   expect(expired.absent).toBeUndefined();
+
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-from-setup-token");
+  const tokenOnly = refusal(await fetchClaudeUsage(empty));
+  vi.unstubAllEnvs();
+  expect(tokenOnly.message).toMatch(/^Claude Code is using a token from CLAUDE_CODE_OAUTH_TOKEN/);
+  expect(tokenOnly.message).not.toContain("sk-ant");
 
   expect(calls).toHaveLength(0);
 });
