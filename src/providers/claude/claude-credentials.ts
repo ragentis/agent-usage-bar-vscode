@@ -113,36 +113,18 @@ export function keychainSource(read: KeychainRead = readKeychain): CredentialSou
 
 /**
  * Checks the file before the macOS keychain for environments such as SSH. The retained keychain
- * source keeps its blocked-prompt cooldown between reads. With `environment`, the token Claude Code
- * takes from it comes first, because Claude Code uses that before a stored sign-in.
+ * source keeps its blocked-prompt cooldown between reads.
  */
 export function credentialSources(
   platform: NodeJS.Platform,
   directory?: string,
   keychain?: KeychainRead,
-  environment?: NodeJS.ProcessEnv,
 ): readonly CredentialSource[] {
   const file = fileSource(directory);
-  const stored = platform === "darwin" ? [file, keychainSource(keychain)] : [file];
-  return environment ? [environmentSource(environment), ...stored] : stored;
+  return platform === "darwin" ? [file, keychainSource(keychain)] : [file];
 }
 
-/**
- * `CLAUDE_CODE_OAUTH_TOKEN`, as `claude setup-token` prints it, in the stored sign-in's shape. It
- * states no expiry or plan; the plan comes from the profile.
- */
-export function environmentSource(environment: NodeJS.ProcessEnv): CredentialSource {
-  return () => {
-    const token = environment.CLAUDE_CODE_OAUTH_TOKEN?.trim();
-    return Promise.resolve(
-      token && token.length <= MAX_SECRET_CHARS
-        ? JSON.stringify({ claudeAiOauth: { accessToken: token } })
-        : null,
-    );
-  };
-}
-
-const DEFAULT_SOURCES = credentialSources(process.platform, undefined, undefined, process.env);
+const DEFAULT_SOURCES = credentialSources(process.platform);
 
 export function parseCredentials(raw: string | null): ClaudeCredentials | null {
   if (!raw) {

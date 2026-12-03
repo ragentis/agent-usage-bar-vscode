@@ -6,7 +6,6 @@ import {
   fileSource,
   hasExpired,
   credentialSources,
-  environmentSource,
   keychainOutcome,
   readKeychain,
   keychainSource,
@@ -156,24 +155,6 @@ test("on macOS the keychain is the second question, and elsewhere there is none"
 
   expect(credentialSources("linux", directory)).toHaveLength(1);
   expect(credentialSources("win32", directory)).toHaveLength(1);
-});
-
-test("a token in CLAUDE_CODE_OAUTH_TOKEN is used before the stored sign-in, as Claude Code does", async () => {
-  await write(stored());
-  const withToken = credentialSources("win32", directory, undefined, {
-    CLAUDE_CODE_OAUTH_TOKEN: " sk-ant-oat01-from-setup-token \n",
-  });
-  expect(await readClaudeCredentials(withToken)).toEqual({
-    accessToken: "sk-ant-oat01-from-setup-token",
-    expiresAt: null,
-    plan: null,
-  });
-
-  const withoutToken = credentialSources("win32", directory, undefined, {
-    CLAUDE_CODE_OAUTH_TOKEN: "  ",
-  });
-  expect((await readClaudeCredentials(withoutToken))?.plan).toBe("max");
-  expect(await environmentSource({})()).toBeNull();
 });
 
 test.skipIf(process.platform !== "darwin")(

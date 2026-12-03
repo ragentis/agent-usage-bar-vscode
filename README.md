@@ -238,8 +238,6 @@ The extension also never refreshes the token. Refreshing can rotate the stored c
 
 The store belongs to Claude Code and is shared by the CLI and the official Claude Code extension, which includes its own copy of the CLI. Signing in through either one therefore creates the same credential. The Claude desktop app uses a separate encrypted store that this extension does not read.
 
-**A token in `CLAUDE_CODE_OAUTH_TOKEN` comes first.** Claude Code uses a long-lived token from `claude setup-token` in that variable before a stored sign-in, and so does the extension. It is read from VS Code's own environment, so the variable must be set before VS Code starts, for example as a user environment variable on Windows; one set only in a terminal's shell profile does not reach a VS Code started from the desktop. Such a token states no expiry, so the extension reports it only once the service rejects it. Renew it by running `claude setup-token` again.
-
 #### Reading the macOS keychain
 
 The extension reads the keychain with `/usr/bin/security find-generic-password`, using the absolute system path and a separate argument list. Nothing on `PATH` can replace that executable, and no argument is interpreted as a command. The operation is read-only; `npm run audit:bundle` fails if the bundle carries any password verb other than `find-generic-password`.
