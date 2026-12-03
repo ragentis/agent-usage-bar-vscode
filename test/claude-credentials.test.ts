@@ -198,13 +198,21 @@ test("a message says its piece inside what another window can read back", () => 
   expect(validMessage(tokenOnly)).toBe(tokenOnly);
 });
 
-test("a token Claude Code takes from its environment is named as the reason, without its value", () => {
-  const message = noSignInMessage("darwin", { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" });
-  expect(message).toMatch(
-    /^Claude Code is using a token from CLAUDE_CODE_OAUTH_TOKEN, which cannot read usage\. Run \/login/,
-  );
-  expect(message).not.toContain("sk-ant");
-  expect(noSignInMessage("darwin", { CLAUDE_CODE_OAUTH_TOKEN: " " })).toMatch(
+test("a token Claude Code takes from its environment is given as the reason, in one line each", () => {
+  const token = { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" };
+  for (const platform of ["win32", "linux"] as const) {
+    const message = noSignInMessage(platform, token);
+    const [statement = "", remedy = ""] = message.split(/(?<=\.) /);
+    expect(statement).toBe("Claude Code's token cannot read usage.");
+    expect(remedy).toMatch(/^Run \/login in Claude Code/);
+    // The tooltip's line budgets in CONTRIBUTING.md.
+    expect(statement.length).toBeLessThanOrEqual(39);
+    expect(remedy.length).toBeLessThanOrEqual(58);
+    expect(message).not.toContain("sk-ant");
+  }
+  // A declined keychain prompt finds nothing too, and only allowing it helps.
+  expect(noSignInMessage("darwin", token)).toMatch(/allow the prompt/);
+  expect(noSignInMessage("win32", { CLAUDE_CODE_OAUTH_TOKEN: " " })).toMatch(
     /^No Claude Code sign-in/,
   );
 });
