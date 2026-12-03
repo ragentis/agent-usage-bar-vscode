@@ -151,7 +151,7 @@ After a refresh failure, the last good reading remains visible instead of being 
 | The tooltip says | What it means |
 | --- | --- |
 | No Claude Code sign-in was found | Sign in to the Claude Code CLI or extension; the Claude desktop app keeps a store of its own. |
-| Claude Code is using a token from CLAUDE_CODE_OAUTH_TOKEN | A token from `claude setup-token` can run Claude Code but not read usage, and Claude Code stores nothing for it. Run `/login` in Claude Code to add a stored sign-in, which the extension reads; the token keeps working. |
+| Claude Code's token cannot read usage | Claude Code is signed in only through `CLAUDE_CODE_OAUTH_TOKEN`. A token from `claude setup-token` can run Claude Code but not read usage, and Claude Code stores nothing for it. Run `/login` in Claude Code to add a stored sign-in, which the extension reads; the token keeps working. On macOS the keychain message is shown instead, because a declined keychain prompt looks the same. |
 | The Claude Code sign-in has expired | Run Claude Code; it renews its own token. This extension deliberately will not. |
 | Claude Code is no longer signed in | The service rejected the stored token. Sign in to Claude Code again. |
 | Rate limited, retrying at … | No action is required. Reading resumes at the displayed time. |

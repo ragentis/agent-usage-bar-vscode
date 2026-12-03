@@ -11,7 +11,7 @@ import {
   parseUsageLimits,
 } from "../src/providers/claude/claude-api";
 import { newestCliVersion, PINNED_CLI_VERSION } from "../src/providers/claude/claude-cli-version";
-import { fileSource } from "../src/providers/claude/claude-credentials";
+import { fileSource, noSignInMessage } from "../src/providers/claude/claude-credentials";
 import { MAX_RETRY_WAIT_MS, type ProviderResult } from "../src/usage";
 
 const fetchedAt = new Date("2026-08-02T11:36:00Z");
@@ -573,7 +573,9 @@ test("a sign-in that cannot work is not spent on a request", async () => {
   vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-from-setup-token");
   const tokenOnly = refusal(await fetchClaudeUsage(empty));
   vi.unstubAllEnvs();
-  expect(tokenOnly.message).toMatch(/^Claude Code is using a token from CLAUDE_CODE_OAUTH_TOKEN/);
+  expect(tokenOnly.message).toBe(
+    noSignInMessage(process.platform, { CLAUDE_CODE_OAUTH_TOKEN: "set" }),
+  );
   expect(tokenOnly.message).not.toContain("sk-ant");
 
   expect(calls).toHaveLength(0);

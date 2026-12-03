@@ -165,13 +165,15 @@ function planWithTier(plan: string | null, tier: unknown): string | null {
 /**
  * A token from `claude setup-token` in `CLAUDE_CODE_OAUTH_TOKEN` is limited to inference, which the
  * usage service refuses, and Claude Code stores nothing for it. Only whether it is set is checked.
+ * On macOS a declined keychain prompt also finds nothing, and signing in again would not help, so
+ * there the prompt advice stands.
  */
 export function noSignInMessage(
   platform: NodeJS.Platform = process.platform,
   environment: NodeJS.ProcessEnv = process.env,
 ): string {
-  if (environment.CLAUDE_CODE_OAUTH_TOKEN?.trim()) {
-    return "Claude Code is using a token from CLAUDE_CODE_OAUTH_TOKEN, which cannot read usage. Run /login in Claude Code to add a sign-in that can; the token keeps working.";
+  if (platform !== "darwin" && environment.CLAUDE_CODE_OAUTH_TOKEN?.trim()) {
+    return "Claude Code's token cannot read usage. Run /login in Claude Code to add a sign-in that can.";
   }
   const remedy = "Sign in to the CLI or extension";
   return platform === "darwin"
