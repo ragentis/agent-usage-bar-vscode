@@ -31,7 +31,17 @@ const SOURCE_TITLES: Record<SnapshotSource, string> = {
   "claude-account-api": "Claude account",
   "codex-app-server": "Codex account",
   "antigravity-hub": "Antigravity account",
+  "claude-status-line": "Claude Code status line",
+  "claude-usage-cache": "Claude Code usage cache",
 };
+
+/**
+ * A status line file is dated by when its script last ran, which can be later than when its figures
+ * were measured, so it is not called a reading "as of" that time.
+ */
+function timeWord(source: SnapshotSource): string {
+  return source === "claude-status-line" ? "written" : "as of";
+}
 
 /** The only command links trusted tooltip Markdown may contain. */
 export const TOOLTIP_COMMANDS = ["agentUsageBar.refresh", "agentUsageBar.openSettings"] as const;
@@ -409,7 +419,7 @@ function footerBlock(
   const source = lines(
     dim(
       wrapped(
-        `From ${SOURCE_TITLES[snapshot.source]} · as of ${formatDate(snapshot.fetchedAt, locale)}${age ? ` · ${age}` : ""}`,
+        `From ${SOURCE_TITLES[snapshot.source]} · ${timeWord(snapshot.source)} ${formatDate(snapshot.fetchedAt, locale)}${age ? ` · ${age}` : ""}`,
       ),
     ),
   );
