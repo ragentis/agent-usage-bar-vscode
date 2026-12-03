@@ -109,12 +109,14 @@ async function latestInFile(
  * reading, or null. Never throws. Two sessions can run at once, and a log is written after its last
  * record, so the newest file need not hold the newest record. Logs are read newest first, and
  * reading stops at the first log last written before the best record found, or before `live`, since
- * nothing in it or an older one can be later.
+ * nothing in it or an older one can be later. `wanted` is asked before each log is opened, so a scan
+ * stops once its settings are turned off.
  */
 export async function readCodexSessionLog(
   live: UsageSnapshot | null,
   root = codexSessionsPath(),
   now = new Date(),
+  wanted: () => boolean = () => true,
 ): Promise<UsageSnapshot | null> {
   const account = live?.account;
   if (!live || !account) {
@@ -136,7 +138,7 @@ export async function readCodexSessionLog(
   for (const entry of dated
     .filter((candidate) => candidate !== null)
     .toSorted((left, right) => right.modified - left.modified)) {
-    if (entry.modified < after) {
+    if (entry.modified < after || !wanted()) {
       break;
     }
     // oxlint-disable-next-line no-await-in-loop -- each log decides whether the next is read

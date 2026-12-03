@@ -257,3 +257,15 @@ test("a record no later than the live reading is not shown, and older logs are n
     (await readCodexSessionLog(held(ACCOUNT, "2026-11-22T20:00:00Z"), root, NOW))?.fetchedAt,
   ).toEqual(new Date("2026-11-22T20:10:00Z"));
 });
+
+test("a scan stops before the next log once it is no longer wanted", async () => {
+  await log("newer", "2026-11-22T20:50:00Z", [metaLine(OTHER), limitsLine("2026-11-22T20:45:00Z")]);
+  await log("older", "2026-11-22T20:20:00Z", [
+    metaLine(ACCOUNT),
+    limitsLine("2026-11-22T20:10:00Z"),
+  ]);
+  let asked = 0;
+  const reading = await readCodexSessionLog(held(ACCOUNT), root, NOW, () => ++asked === 1);
+  expect(asked).toBe(2);
+  expect(reading).toBeNull();
+});

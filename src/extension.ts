@@ -94,11 +94,16 @@ const claudeFallback: FallbackPort = {
   }),
 };
 
+/** Turning the history strip off keeps every transcript closed, so it turns this off too. */
+function codexLogsWanted(configuration: ExtensionConfiguration): boolean {
+  return configuration.codexSessionLogFallback && configuration.showHistory;
+}
+
 const codexFallback: FallbackPort = {
-  // Turning the history strip off keeps every transcript closed, so it turns this off too.
+  // Settings are read again before each log, so a scan running when they are turned off stops.
   read: async (configuration, live) =>
-    configuration.codexSessionLogFallback && configuration.showHistory
-      ? readCodexSessionLog(live)
+    codexLogsWanted(configuration)
+      ? readCodexSessionLog(live, undefined, undefined, () => codexLogsWanted(readConfiguration()))
       : null,
   // The usage watcher already reads again when a log is written, and the disk follows a failed read.
   watcher: { start: () => {}, stop: () => {}, dispose: () => {} },
