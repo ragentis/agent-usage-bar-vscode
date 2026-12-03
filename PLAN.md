@@ -1,6 +1,6 @@
 # Plan: fallback readings when a live usage read fails
 
-Status: proposed, nothing implemented. Delete this file once the phases below have landed or been dropped, after moving anything that still constrains the code into CONTRIBUTING.md or the README.
+Status: phase 2 implemented, with Claude Code's usage cache as a second source; phases 1 and 3 not started. Delete this file once the phases below have landed or been dropped, after moving anything that still constrains the code into CONTRIBUTING.md or the README.
 
 ## Goal
 
@@ -80,6 +80,8 @@ Facts the phases depend on, as of 0.5.4:
 
 ## Phase 2: Claude Code status line feed
 
+Implemented in `src/providers/claude/claude-fallback.ts`, with the fallback port in `src/core/usage-bar.ts` and the scripts in the README under **When the usage service fails**. Unlike steps 5-7, a reading from disk never enters shared state: each window reads the disk itself, on a failed read, a file change, a settings change, or adopting another window's failure, and `paint` decides whether to show it, so a live reading that ages past ten minutes gives way on the next tick. Claude Code's status line input names no account, so the scripts copy `oauthAccount.accountUuid` from `~/.claude.json` into the file, and the extension shows the file only while that id matches the account signed in now. Decided on 2026-12-03: `cachedUsageUtilization` in `~/.claude.json` is read as well, behind `agentUsageBar.claude.usageCacheFallback` (default on), so people who only use the VS Code extension get a reading too. Still open: step 1 on one Unix, and the end-to-end check under **Done when**.
+
 **Behaviour.** Claude Code already gives a status line script the account's 5-hour and weekly percentages after each reply. A user who opts in installs a small script, shipped as documentation, that writes the `rate_limits` object and the current time to a file; the extension reads that file when the usage endpoint fails, and shows it with its own source and age.
 
 **Why this before phase 3.** It makes no request at all, it is data Claude Code hands to the user's own script, and it needs no new network target.
@@ -125,6 +127,6 @@ If it goes ahead anyway:
 1. Fork or upstream. The README presents "no inference from local files" as a deliberate choice. Phase 1 contradicts it, phase 2 less so, phase 3 widens the network boundary. Open an issue upstream with phases 1 and 2 before writing code meant for a pull request; keep phase 3 fork-only if it happens at all.
 2. Should phase 1's setting default to on? On keeps the item useful for people who only have the Codex desktop app or a broken CLI; off keeps today's promise for anyone who relies on it.
 3. Should a fresh status line file (phase 2) be allowed to replace a scheduled endpoint read, not only back up a failed one? It would cut requests, but it is only as fresh as the last Claude Code reply in a terminal.
-4. Answered: the VS Code Claude Code extension does not run `statusLine`. Should `cachedUsageUtilization` in `~/.claude.json` back up phase 2 for people who only use VS Code? It needs no script or request, but it is undocumented and usually days old.
+4. Answered: the VS Code Claude Code extension does not run `statusLine`, so `cachedUsageUtilization` in `~/.claude.json` now backs up phase 2; see its note.
 5. Phase 3: go or drop, after re-reading the terms.
 6. Answered: `session_meta` names `creator_account_id`. Phase 1 also has to settle `.jsonl.zst` support, step 1.
