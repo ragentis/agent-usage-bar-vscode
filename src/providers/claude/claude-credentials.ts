@@ -162,7 +162,17 @@ function planWithTier(plan: string | null, tier: unknown): string | null {
   return multiplier && tier.endsWith(`_${plan}_${multiplier}`) ? `${plan}_${multiplier}` : plan;
 }
 
-export function noSignInMessage(platform: NodeJS.Platform = process.platform): string {
+/**
+ * A token from `claude setup-token` in `CLAUDE_CODE_OAUTH_TOKEN` is limited to inference, which the
+ * usage service refuses, and Claude Code stores nothing for it. Only whether it is set is checked.
+ */
+export function noSignInMessage(
+  platform: NodeJS.Platform = process.platform,
+  environment: NodeJS.ProcessEnv = process.env,
+): string {
+  if (environment.CLAUDE_CODE_OAUTH_TOKEN?.trim()) {
+    return "Claude Code is using a token from CLAUDE_CODE_OAUTH_TOKEN, which cannot read usage. Run /login in Claude Code to add a sign-in that can; the token keeps working.";
+  }
   const remedy = "Sign in to the CLI or extension";
   return platform === "darwin"
     ? `No Claude Code sign-in was found. ${remedy}, and allow the prompt.`

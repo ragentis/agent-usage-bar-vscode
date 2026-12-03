@@ -180,11 +180,11 @@ test("only the code for a missing item is a missing item", () => {
 });
 
 test("what nothing found means is stated in terms the platform can act on", () => {
-  expect(noSignInMessage("darwin")).toMatch(/allow the prompt/);
-  expect(noSignInMessage("win32")).not.toMatch(/allow the prompt/);
-  expect(noSignInMessage("linux")).not.toMatch(/allow the prompt/);
+  expect(noSignInMessage("darwin", {})).toMatch(/allow the prompt/);
+  expect(noSignInMessage("win32", {})).not.toMatch(/allow the prompt/);
+  expect(noSignInMessage("linux", {})).not.toMatch(/allow the prompt/);
   for (const platform of ["darwin", "win32", "linux"] as const) {
-    expect(noSignInMessage(platform)).toMatch(
+    expect(noSignInMessage(platform, {})).toMatch(
       /^No Claude Code sign-in was found\. Sign in to the CLI or extension[.,]/,
     );
   }
@@ -192,6 +192,19 @@ test("what nothing found means is stated in terms the platform can act on", () =
 
 test("a message says its piece inside what another window can read back", () => {
   for (const platform of ["darwin", "win32", "linux"] as const) {
-    expect(validMessage(noSignInMessage(platform))).toBe(noSignInMessage(platform));
+    expect(validMessage(noSignInMessage(platform, {}))).toBe(noSignInMessage(platform, {}));
   }
+  const tokenOnly = noSignInMessage("win32", { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" });
+  expect(validMessage(tokenOnly)).toBe(tokenOnly);
+});
+
+test("a token Claude Code takes from its environment is named as the reason, without its value", () => {
+  const message = noSignInMessage("darwin", { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" });
+  expect(message).toMatch(
+    /^Claude Code is using a token from CLAUDE_CODE_OAUTH_TOKEN, which cannot read usage\. Run \/login/,
+  );
+  expect(message).not.toContain("sk-ant");
+  expect(noSignInMessage("darwin", { CLAUDE_CODE_OAUTH_TOKEN: " " })).toMatch(
+    /^No Claude Code sign-in/,
+  );
 });
