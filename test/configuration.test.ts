@@ -53,6 +53,7 @@ test("only source settings trigger a provider read", () => {
   );
   expect(fallbackChanged(configure(), configure({ claudeUsageCacheFallback: false }))).toBe(true);
   expect(fallbackChanged(configure(), configure({ codexSessionLogFallback: false }))).toBe(true);
+  expect(fallbackChanged(configure(), configure({ showHistory: false }))).toBe(true);
   expect(fallbackChanged(configure(), configure({ claudeEnabled: true }))).toBe(false);
   expect(configurationEffect(configure(), configure({ antigravityEnabled: false }))).toBe(
     "refresh",

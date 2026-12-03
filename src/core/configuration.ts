@@ -152,6 +152,8 @@ const FALLBACK_KEYS = [
   "claudeStatusLineFile",
   "claudeUsageCacheFallback",
   "codexSessionLogFallback",
+  // Also turns the Codex log fallback off; see `extension.ts`.
+  "showHistory",
 ] as const satisfies readonly (keyof ExtensionConfiguration)[];
 
 /**

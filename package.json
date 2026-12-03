@@ -316,7 +316,7 @@
           "default": true,
           "scope": "machine",
           "order": 18,
-          "markdownDescription": "While Codex cannot be asked for your limits, show the latest limits Codex itself recorded in its session logs under `~/.codex/sessions`, with their age. Only logs for the account Codex last reported are used, and only the recorded percentages, window lengths, reset times, and times are taken. Set it in your user settings; a workspace cannot set it. See [When Codex cannot be read](https://github.com/ragentis/agent-usage-bar-vscode#when-codex-cannot-be-read)."
+          "markdownDescription": "While Codex cannot be asked for your limits, show the latest limits Codex itself recorded in its session logs under `~/.codex/sessions`, with their age. Only logs for the account Codex last reported are used, and only the recorded percentages, window lengths, reset times, and times are taken. Off while `#agentUsageBar.showHistory#` is off, which keeps every transcript closed. Set it in your user settings; a workspace cannot set it. See [When Codex cannot be read](https://github.com/ragentis/agent-usage-bar-vscode#when-codex-cannot-be-read)."
         }
       }
     }
