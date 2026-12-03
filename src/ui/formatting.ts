@@ -92,8 +92,9 @@ function formatSpent(window: UsageWindow, now = new Date()): string {
 }
 
 /**
- * Kinds made of two or more scopes that all stand at the same percentage, none of them spent. The
- * name of the scope shown would then say nothing the number does not; the tooltip still names each.
+ * Kinds made of two or more scopes that all stand at the same percentage and reset at the same time,
+ * none of them spent. The name of the scope shown would then say nothing the number does not, and
+ * its countdown and pace hold for every scope; the tooltip still names each.
  */
 function uniformKinds(windows: readonly ResolvedWindow[]): Set<WindowKind> {
   const uniform = new Set<WindowKind>();
@@ -105,7 +106,11 @@ function uniformKinds(windows: readonly ResolvedWindow[]): Set<WindowKind> {
       ofKind.length > 1 &&
       ofKind.every(
         (window) =>
-          window.label && window.usedPercent === first.usedPercent && window.usedPercent < 100,
+          window.label &&
+          window.usedPercent === first.usedPercent &&
+          window.usedPercent < 100 &&
+          window.resetsAt?.getTime() === first.resetsAt?.getTime() &&
+          window.windowMinutes === first.windowMinutes,
       )
     ) {
       uniform.add(kind);
