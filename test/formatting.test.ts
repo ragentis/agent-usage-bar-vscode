@@ -115,6 +115,37 @@ test("a second scope of such a kind still waits until it is loud", () => {
 
 const [gemini, claudeAndGpt, ...weeklyGroups] = grouped.windows;
 
+test("groups that all stand equal are shown once, without a name", () => {
+  const unused: UsageSnapshot = {
+    ...grouped,
+    windows: grouped.windows.map((window) => ({ ...window, usedPercent: 0, resetsAt: null })),
+  };
+  expect(buildStatusText(unused, configure(), now)).toBe("5h 0%");
+  expect(buildStatusText(unused, configure({ displayMode: "full" }), now)).toBe("5h 0% · 7d 0%");
+
+  // Equal and loud: one number, not one per group.
+  const level = grouped.windows.map((window) => ({ ...window, usedPercent: 85 }));
+  expect(
+    buildStatusText({ ...grouped, windows: level }, configure({ displayMode: "full" }), now),
+  ).toBe("5h 85% (3h 12m) · 7d 85% (2d 5h)");
+
+  // Only the kind whose groups are equal loses the name.
+  const sessionEqual = [{ ...gemini!, usedPercent: 4 }, claudeAndGpt!, ...weeklyGroups];
+  expect(
+    buildStatusText({ ...grouped, windows: sessionEqual }, configure({ displayMode: "full" }), now),
+  ).toBe("5h 4% (3h 12m) · 7d Claude and GPT 51% (2d 5h)");
+});
+
+test("groups equally spent keep their names, since which refills first matters", () => {
+  const windows = [
+    { ...gemini!, usedPercent: 100 },
+    { ...claudeAndGpt!, usedPercent: 100 },
+  ];
+  expect(buildStatusText({ ...grouped, windows }, configure(), now)).toBe(
+    "5h Gemini 100% (3h 12m) · 5h Claude and GPT $(circle-slash) 3h 12m",
+  );
+});
+
 test("a spent scope hands the item to the next one and keeps only its reset", () => {
   const spent: UsageSnapshot = {
     ...grouped,

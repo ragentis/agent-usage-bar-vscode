@@ -77,10 +77,11 @@ function formatWindow(
   window: UsageWindow,
   percentageMode: PercentageMode,
   now = new Date(),
+  named = true,
 ): string {
   const remaining = formatRemaining(window.resetsAt, now);
   const suffix = percentageMode === "remaining" ? " left" : "";
-  const scope = window.label ? ` ${window.label}` : "";
+  const scope = named && window.label ? ` ${window.label}` : "";
   return `${WINDOW_LABELS[window.kind]}${scope} ${formatPercent(window.usedPercent, percentageMode)}${suffix}${remaining ? ` (${remaining})` : ""}`;
 }
 
@@ -88,6 +89,29 @@ function formatWindow(
 function formatSpent(window: UsageWindow, now = new Date()): string {
   const remaining = formatRemaining(window.resetsAt, now);
   return `${WINDOW_LABELS[window.kind]} ${window.label} $(circle-slash)${remaining ? ` ${remaining}` : ""}`;
+}
+
+/**
+ * Kinds made of two or more scopes that all stand at the same percentage, none of them spent. The
+ * name of the scope shown would then say nothing the number does not; the tooltip still names each.
+ */
+function uniformKinds(windows: readonly ResolvedWindow[]): Set<WindowKind> {
+  const uniform = new Set<WindowKind>();
+  for (const kind of new Set(windows.map((window) => window.kind))) {
+    const ofKind = windows.filter((window) => window.kind === kind);
+    const first = ofKind[0];
+    if (
+      first &&
+      ofKind.length > 1 &&
+      ofKind.every(
+        (window) =>
+          window.label && window.usedPercent === first.usedPercent && window.usedPercent < 100,
+      )
+    ) {
+      uniform.add(kind);
+    }
+  }
+  return uniform;
 }
 
 /**
@@ -142,14 +166,20 @@ export function buildStatusText(
   // Compact shows the first window, but switches to the window that causes the warning color, so
   // a highlighted item shows the reason. Using `severityFor` for both keeps the swap and the color
   // consistent.
-  const shown =
+  const uniform = uniformKinds(windows);
+  const shown = (
     configuration.displayMode === "full"
       ? live.filter((window) => !window.label || leads.includes(window) || loud.includes(window))
-      : [loud.toSorted((left, right) => right.usedPercent - left.usedPercent)[0] ?? primary];
+      : [loud.toSorted((left, right) => right.usedPercent - left.usedPercent)[0] ?? primary]
+  )
+    // Equal groups would repeat one number, so their kind shows its lead alone, without a name.
+    .filter((window) => !uniform.has(window.kind) || leads.includes(window));
   return (
     prefix +
     [
-      ...shown.map((window) => formatWindow(window, configuration.percentageMode, now)),
+      ...shown.map((window) =>
+        formatWindow(window, configuration.percentageMode, now, !uniform.has(window.kind)),
+      ),
       ...spent.map((window) => formatSpent(window, now)),
     ].join(" · ")
   );
