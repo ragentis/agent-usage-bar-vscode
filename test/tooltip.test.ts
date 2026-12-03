@@ -75,6 +75,7 @@ function configure(overrides: Partial<ExtensionConfiguration> = {}): ExtensionCo
     showHistory: true,
     claudeStatusLineFile: "",
     claudeUsageCacheFallback: true,
+    codexSessionLogFallback: true,
     theme: "dark",
     ...overrides,
   };
@@ -919,4 +920,5 @@ test("a fallback names where it came from, and a status line file says when it w
   expect(tooltip({ source: "claude-usage-cache" })).toContain(
     "From Claude Code usage cache · as of ",
   );
+  expect(tooltip({ source: "codex-session-log" })).toContain("From Codex session logs · as of ");
 });

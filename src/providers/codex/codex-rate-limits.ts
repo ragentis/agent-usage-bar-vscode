@@ -105,5 +105,6 @@ export function parseRateLimitsResponse(value: unknown, fetchedAt: Date): UsageS
     creditsExpireAt: credits.expiresAt,
     fetchedAt,
     source: "codex-app-server",
+    account: validLabel(value.accountId),
   };
 }

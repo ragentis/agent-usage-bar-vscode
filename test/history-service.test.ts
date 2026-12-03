@@ -29,6 +29,7 @@ const SETTINGS: ExtensionConfiguration = {
   showHistory: true,
   claudeStatusLineFile: "",
   claudeUsageCacheFallback: true,
+  codexSessionLogFallback: true,
   theme: "dark",
 };
 

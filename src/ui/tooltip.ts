@@ -33,6 +33,7 @@ const SOURCE_TITLES: Record<SnapshotSource, string> = {
   "antigravity-hub": "Antigravity account",
   "claude-status-line": "Claude Code status line",
   "claude-usage-cache": "Claude Code usage cache",
+  "codex-session-log": "Codex session logs",
 };
 
 /**

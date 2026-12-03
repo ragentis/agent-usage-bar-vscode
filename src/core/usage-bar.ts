@@ -51,8 +51,14 @@ export interface ProviderWatcher {
  * itself, so it never enters shared state and needs no request.
  */
 export interface FallbackPort {
-  /** The reading on disk now under these settings, or null. */
-  read: (configuration: ExtensionConfiguration) => Promise<UsageSnapshot | null>;
+  /**
+   * The reading on disk now under these settings, or null. `live` is the last live reading held,
+   * which names the account a reading from disk must belong to.
+   */
+  read: (
+    configuration: ExtensionConfiguration,
+    live: UsageSnapshot | null,
+  ) => Promise<UsageSnapshot | null>;
   /** Reports that the reading on disk may have changed. */
   watcher: ProviderWatcher;
 }
@@ -451,7 +457,9 @@ export class UsageBar {
       provider.state.fromDisk = null;
       return;
     }
-    const reading = await fallback.read(this.configuration).catch(() => null);
+    const reading = await fallback
+      .read(this.configuration, provider.state.view?.snapshot ?? null)
+      .catch(() => null);
     if (turn !== provider.state.diskTurn || this.disposed || !this.enabled(provider)) {
       return;
     }
@@ -475,7 +483,10 @@ export class UsageBar {
   /** Decided at paint time, so a live reading that ages past the limit gives way on the next tick. */
   private withDisk(provider: Provider, view: ProviderView): ProviderView {
     const { fromDisk } = provider.state;
-    if (!fromDisk || !failing(view)) {
+    // A reading kept from before an adopted reading for another account is not shown while the
+    // disk is read again.
+    const otherAccount = Boolean(fromDisk?.account) && fromDisk?.account !== view.snapshot?.account;
+    if (!fromDisk || !failing(view) || otherAccount) {
       return view;
     }
     const snapshot = shownSnapshot(view.snapshot, fromDisk);

@@ -28,6 +28,14 @@ test("classifies by window duration rather than by primary or secondary position
   expect(snapshot).toMatchObject({ source: "codex-app-server", plan: "plus" });
 });
 
+test("keeps the account the reply names, which a session log must match", () => {
+  const account = "00000000-0000-4000-8000-000000000001";
+  expect(parseRateLimitsResponse({ ...response, accountId: account }, fetchedAt)?.account).toBe(
+    account,
+  );
+  expect(parseRateLimitsResponse(response, fetchedAt)?.account).toBeNull();
+});
+
 test("orders both windows when the plan carries a session bucket too", () => {
   const snapshot = parseRateLimitsResponse(
     {
