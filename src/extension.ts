@@ -95,8 +95,11 @@ const claudeFallback: FallbackPort = {
 };
 
 const codexFallback: FallbackPort = {
+  // Turning the history strip off keeps every transcript closed, so it turns this off too.
   read: async (configuration, live) =>
-    configuration.codexSessionLogFallback ? readCodexSessionLog(live) : null,
+    configuration.codexSessionLogFallback && configuration.showHistory
+      ? readCodexSessionLog(live)
+      : null,
   // The usage watcher already reads again when a log is written, and the disk follows a failed read.
   watcher: { start: () => {}, stop: () => {}, dispose: () => {} },
 };
