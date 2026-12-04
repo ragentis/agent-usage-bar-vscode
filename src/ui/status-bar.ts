@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { providerLabel, type ExtensionConfiguration } from "../core/configuration";
 import type { DailyTotals } from "../history/history";
-import { PROVIDER_NAMES, type ProviderId, type ProviderView } from "../usage";
+import { PROVIDER_NAMES, STALE_AFTER_MS, type ProviderId, type ProviderView } from "../usage";
 import { buildStatusText, formatAge, pickSeverity, type Severity } from "./formatting";
 import { buildMessageTooltip, buildTooltip } from "./tooltip";
 
@@ -37,8 +37,6 @@ function title(provider: ProviderId): string {
 function prefix(provider: ProviderId, configuration: ExtensionConfiguration): string {
   return providerLabel(configuration, provider) || `$(${PROVIDERS[provider].icon})`;
 }
-
-const STALE_AFTER_MS = 10 * 60_000;
 
 const BACKGROUNDS: Record<Severity, vscode.ThemeColor | undefined> = {
   normal: undefined,

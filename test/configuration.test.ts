@@ -5,6 +5,7 @@ import {
   DEFAULT_ERROR_THRESHOLD,
   DEFAULT_REFRESH_INTERVAL_SECONDS,
   DEFAULT_WARNING_THRESHOLD,
+  fallbackChanged,
   MAX_REFRESH_INTERVAL_SECONDS,
   MIN_REFRESH_INTERVAL_SECONDS,
   resolveConfiguration,
@@ -29,6 +30,8 @@ function configure(overrides: Partial<ExtensionConfiguration> = {}): ExtensionCo
     antigravityLabel: "",
     refreshIntervalSeconds: 300,
     showHistory: true,
+    claudeStatusLineFile: "",
+    claudeUsageCacheFallback: true,
     theme: "dark",
     ...overrides,
   };
@@ -41,6 +44,14 @@ test("only source settings trigger a provider read", () => {
   expect(configurationEffect(configure(), configure({ showPace: false }))).toBe("redraw");
   expect(configurationEffect(configure(), configure({ warnWhen: "overPace" }))).toBe("redraw");
   expect(configurationEffect(configure(), configure({ claudeEnabled: true }))).toBe("refresh");
+  expect(
+    configurationEffect(configure(), configure({ claudeStatusLineFile: "~/limits.json" })),
+  ).toBe("none");
+  expect(fallbackChanged(configure(), configure({ claudeStatusLineFile: "~/limits.json" }))).toBe(
+    true,
+  );
+  expect(fallbackChanged(configure(), configure({ claudeUsageCacheFallback: false }))).toBe(true);
+  expect(fallbackChanged(configure(), configure({ claudeEnabled: true }))).toBe(false);
   expect(configurationEffect(configure(), configure({ antigravityEnabled: false }))).toBe(
     "refresh",
   );
@@ -108,6 +119,8 @@ test("an unset section is the manifest's defaults, whole", () => {
     antigravityLabel: "",
     refreshIntervalSeconds: DEFAULT_REFRESH_INTERVAL_SECONDS,
     showHistory: true,
+    claudeStatusLineFile: "",
+    claudeUsageCacheFallback: true,
     theme: "dark",
   });
 });

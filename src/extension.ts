@@ -1,9 +1,15 @@
 import * as vscode from "vscode";
 import { confirmAbsence } from "./core/presence";
 import { ReadCoordinator } from "./core/read-coordinator";
+import type { ExtensionConfiguration } from "./core/configuration";
 import { affectsSettings, readConfiguration } from "./core/settings";
 import { SharedUsageState } from "./core/shared-state";
-import { UsageBar, type ProviderDisplay, type ProviderPort } from "./core/usage-bar";
+import {
+  UsageBar,
+  type FallbackPort,
+  type ProviderDisplay,
+  type ProviderPort,
+} from "./core/usage-bar";
 import { FileWatcher } from "./core/watcher";
 import { HistoryService } from "./history/history-service";
 import { UsageHistoryState } from "./history/history-store";
@@ -16,8 +22,14 @@ import {
 } from "./providers/antigravity/antigravity";
 import { fetchClaudeUsage } from "./providers/claude/claude-api";
 import { nativeCliVersions, newestCliVersion } from "./providers/claude/claude-cli-version";
+import {
+  FileNameWatcher,
+  readClaudeFallback,
+  statusLinePath,
+  type FallbackOptions,
+} from "./providers/claude/claude-fallback";
 import { scanClaudeHistory } from "./providers/claude/claude-history";
-import { claudeDirectory, claudeSessionsPath } from "./providers/claude/claude";
+import { claudeDirectory, claudeSessionsPath, claudeStateFile } from "./providers/claude/claude";
 import { CodexAppServer, INSTALL_REMEDY, launchCodex } from "./providers/codex/codex-appserver";
 import { scanCodexHistory } from "./providers/codex/codex-history";
 import { codexDirectory, codexSessionsPath } from "./providers/codex/codex";
@@ -64,6 +76,23 @@ function codexRemedy(): string {
     : "A remote window looks for Codex on the local machine, not on the remote host.";
 }
 
+function fallbackOptions(configuration: ExtensionConfiguration): FallbackOptions {
+  return {
+    statusLineFile: statusLinePath(configuration.claudeStatusLineFile),
+    usageCache: configuration.claudeUsageCacheFallback,
+  };
+}
+
+const claudeFallback: FallbackPort = {
+  read: (configuration) => readClaudeFallback(fallbackOptions(configuration)),
+  // The state file holds the cache and the signed-in account. Claude Code rewrites it often; a change
+  // is read only while the live read fails.
+  watcher: new FileNameWatcher(() => {
+    const { statusLineFile, usageCache } = fallbackOptions(readConfiguration());
+    return [statusLineFile, statusLineFile || usageCache ? claudeStateFile() : null];
+  }),
+};
+
 function providers(onCodexPush: () => void): ProviderPort[] {
   const claudeWatcher = new FileWatcher({
     directory: claudeSessionsPath(),
@@ -97,6 +126,7 @@ function providers(onCodexPush: () => void): ProviderPort[] {
           claudeDirectory(),
         ),
       watcher: claudeWatcher,
+      fallback: claudeFallback,
     },
     {
       id: "codex",
