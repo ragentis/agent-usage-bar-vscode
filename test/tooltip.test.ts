@@ -73,6 +73,9 @@ function configure(overrides: Partial<ExtensionConfiguration> = {}): ExtensionCo
     antigravityLabel: "",
     refreshIntervalSeconds: 300,
     showHistory: true,
+    claudeStatusLineFile: "",
+    claudeUsageCacheFallback: true,
+    codexSessionLogFallback: true,
     theme: "dark",
     ...overrides,
   };
@@ -908,4 +911,14 @@ test("a tooltip with no reading still says whose it is and offers a way back", (
   expect(text.endsWith("<h1></h1></div>")).toBe(true);
   expect(text).toContain("Codex is not signed in");
   expect(text).toContain(`href="command:${TOOLTIP_COMMANDS[0]}"`);
+});
+
+test("a fallback names where it came from, and a status line file says when it was written", () => {
+  expect(tooltip({ source: "claude-status-line" })).toContain(
+    "From Claude Code status line · written ",
+  );
+  expect(tooltip({ source: "claude-usage-cache" })).toContain(
+    "From Claude Code usage cache · as of ",
+  );
+  expect(tooltip({ source: "codex-session-log" })).toContain("From Codex session logs · as of ");
 });
