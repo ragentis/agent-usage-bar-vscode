@@ -11,7 +11,7 @@ import {
   parseUsageLimits,
 } from "../src/providers/claude/claude-api";
 import { newestCliVersion, PINNED_CLI_VERSION } from "../src/providers/claude/claude-cli-version";
-import { fileSource } from "../src/providers/claude/claude-credentials";
+import { fileSource, noSignInMessage } from "../src/providers/claude/claude-credentials";
 import { MAX_RETRY_WAIT_MS, type ProviderResult } from "../src/usage";
 
 const fetchedAt = new Date("2026-08-02T11:36:00Z");
@@ -216,6 +216,7 @@ test("counts usable limit resets and dates the soonest to lapse", () => {
     fetchedAt,
   );
   expect(snapshot?.credits).toBe("3 limit resets");
+  expect(snapshot?.resets).toBe(3);
   expect(snapshot?.creditsExpireAt?.toISOString()).toBe("2026-08-22T16:00:00.000Z");
 });
 
@@ -562,12 +563,21 @@ test("a sign-in that cannot work is not spent on a request", async () => {
   const expired = refusal(await fetchClaudeUsage(await signedIn(Date.now() - 1)));
   expect(expired.message).toMatch(/expired/);
 
-  const missing = refusal(
-    await fetchClaudeUsage([fileSource(await fs.mkdtemp(path.join(os.tmpdir(), "empty-")))]),
-  );
+  const empty = [fileSource(await fs.mkdtemp(path.join(os.tmpdir(), "empty-")))];
+  // A token in the developer's own environment would change the message.
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "");
+  const missing = refusal(await fetchClaudeUsage(empty));
   expect(missing.message).toMatch(/No Claude Code sign-in/);
   expect(missing.absent).toBe(true);
   expect(expired.absent).toBeUndefined();
+
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-from-setup-token");
+  const tokenOnly = refusal(await fetchClaudeUsage(empty));
+  vi.unstubAllEnvs();
+  expect(tokenOnly.message).toBe(
+    noSignInMessage(process.platform, { CLAUDE_CODE_OAUTH_TOKEN: "set" }),
+  );
+  expect(tokenOnly.message).not.toContain("sk-ant");
 
   expect(calls).toHaveLength(0);
 });

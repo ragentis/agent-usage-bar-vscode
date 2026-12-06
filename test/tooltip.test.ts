@@ -73,6 +73,9 @@ function configure(overrides: Partial<ExtensionConfiguration> = {}): ExtensionCo
     antigravityLabel: "",
     refreshIntervalSeconds: 300,
     showHistory: true,
+    claudeStatusLineFile: "",
+    claudeUsageCacheFallback: true,
+    codexSessionLogFallback: true,
     theme: "dark",
     ...overrides,
   };
@@ -513,13 +516,56 @@ test("every element and every attribute the tooltip writes survives the renderer
   }
 });
 
-test("the only links on the tooltip are its own two commands", () => {
-  const links = [
-    ...tooltip({ blocked: "stopped", credits: "none" }, "failed").matchAll(/href="([^"]+)"/g),
-  ].map(([, target]) => target);
+const CLAUDE_PAGE = "https://claude.ai/settings/usage";
 
-  expect(links).toEqual(TOOLTIP_COMMANDS.map((command) => `command:${command}`));
-  expect(TOOLTIP_COMMANDS).toEqual(["agentUsageBar.refresh", "agentUsageBar.openSettings"]);
+function links(text: string): string[] {
+  return [...text.matchAll(/href="([^"]+)"/g)].map(([, target]) => target ?? "");
+}
+
+test("the only links on the tooltip are its own commands and the claude.ai usage page", () => {
+  const codex = { source: "codex-app-server", credits: "2 reset credits", resets: 2 } as const;
+  const claude = { credits: "1 limit reset", resets: 1 } as const;
+
+  expect(links(tooltip({ blocked: "stopped", credits: "none" }, "failed"))).toEqual(
+    TOOLTIP_COMMANDS.slice(0, 2).map((command) => `command:${command}`),
+  );
+  expect(links(tooltip(codex, "failed"))).toEqual(
+    TOOLTIP_COMMANDS.map((command) => `command:${command}`),
+  );
+  expect(links(tooltip(claude, "failed"))).toEqual([
+    ...TOOLTIP_COMMANDS.slice(0, 2).map((command) => `command:${command}`),
+    CLAUDE_PAGE,
+  ]);
+  expect(TOOLTIP_COMMANDS).toEqual([
+    "agentUsageBar.refresh",
+    "agentUsageBar.openSettings",
+    "agentUsageBar.codex.resetLimits",
+  ]);
+});
+
+test("a Claude reading links to claude.ai only while it holds a limit reset", () => {
+  const claude = { credits: "1 limit reset", resets: 1 } as const;
+
+  expect(links(tooltip(claude))).toContain(CLAUDE_PAGE);
+  expect(links(tooltip({ ...claude, credits: null, resets: 0 }))).not.toContain(CLAUDE_PAGE);
+  expect(links(tooltip({ ...claude, resets: undefined }))).not.toContain(CLAUDE_PAGE);
+  // Claude Code's own files hold no resets, and Codex credits are not redeemed on claude.ai.
+  for (const source of ["claude-status-line", "claude-usage-cache", "codex-app-server"] as const) {
+    expect(links(tooltip({ ...claude, source }))).not.toContain(CLAUDE_PAGE);
+  }
+});
+
+test("a Codex reading offers to spend a reset credit only while it holds one", () => {
+  const reset = "command:agentUsageBar.codex.resetLimits";
+  const codex = { source: "codex-app-server", credits: "1 reset credit", resets: 1 } as const;
+
+  expect(links(tooltip(codex))).toContain(reset);
+  expect(links(tooltip({ ...codex, credits: null, resets: 0 }))).not.toContain(reset);
+  // A reading without the count, such as one from an older version, offers nothing to spend.
+  expect(links(tooltip({ ...codex, resets: undefined }))).not.toContain(reset);
+  // Codex's own log holds no credits, and Claude's resets are not Codex's to spend.
+  expect(links(tooltip({ ...codex, source: "codex-session-log" }))).not.toContain(reset);
+  expect(links(tooltip({ ...codex, source: "claude-account-api" }))).not.toContain(reset);
 });
 
 test("nothing a provider says can arrive as markup, as an icon, or as a command", () => {
@@ -908,4 +954,14 @@ test("a tooltip with no reading still says whose it is and offers a way back", (
   expect(text.endsWith("<h1></h1></div>")).toBe(true);
   expect(text).toContain("Codex is not signed in");
   expect(text).toContain(`href="command:${TOOLTIP_COMMANDS[0]}"`);
+});
+
+test("a fallback names where it came from, and a status line file says when it was written", () => {
+  expect(tooltip({ source: "claude-status-line" })).toContain(
+    "From Claude Code status line · written ",
+  );
+  expect(tooltip({ source: "claude-usage-cache" })).toContain(
+    "From Claude Code usage cache · as of ",
+  );
+  expect(tooltip({ source: "codex-session-log" })).toContain("From Codex session logs · as of ");
 });

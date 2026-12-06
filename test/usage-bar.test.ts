@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ExtensionConfiguration } from "../src/core/configuration";
 import { ReadCoordinator } from "../src/core/read-coordinator";
 import { SharedUsageState, type SharedStore } from "../src/core/shared-state";
-import { UsageBar, type ProviderPort } from "../src/core/usage-bar";
+import { UsageBar, type FallbackPort, type ProviderPort } from "../src/core/usage-bar";
 import {
   MAX_RETRY_WAIT_MS,
   type ProviderId,
@@ -33,6 +33,9 @@ const SETTINGS: ExtensionConfiguration = {
   antigravityLabel: "",
   refreshIntervalSeconds: 300,
   showHistory: true,
+  claudeStatusLineFile: "",
+  claudeUsageCacheFallback: true,
+  codexSessionLogFallback: true,
   theme: "dark",
 };
 
@@ -105,9 +108,11 @@ function profile() {
 interface WindowOptions {
   providers?: ProviderId[];
   settings?: Partial<ExtensionConfiguration>;
+  /** Given to the first provider. */
+  fallback?: FallbackPort;
 }
 
-function tracked(id: ProviderId) {
+function tracked(id: ProviderId, fallback?: FallbackPort) {
   let answer: () => Promise<ProviderResult> = () => Promise.resolve(ok(5));
   let watching: (() => void) | null = null;
   const painted: ProviderView[] = [];
@@ -132,6 +137,7 @@ function tracked(id: ProviderId) {
     },
 
     stop: () => void (counts.stopped += 1),
+    ...(fallback ? { fallback } : {}),
   };
 
   return {
@@ -144,9 +150,12 @@ function tracked(id: ProviderId) {
   };
 }
 
-function open(reads: ReadCoordinator, { providers = ["claude"], settings = {} }: WindowOptions) {
+function open(
+  reads: ReadCoordinator,
+  { providers = ["claude"], settings = {}, fallback }: WindowOptions,
+) {
   let current = { ...SETTINGS, ...settings };
-  const tracking = providers.map(tracked);
+  const tracking = providers.map((id, index) => tracked(id, index === 0 ? fallback : undefined));
   const first = tracking[0];
   if (!first) {
     throw new Error("a window with no providers is not a window");
@@ -366,6 +375,27 @@ test("a read answered by this window closing is never published as the account's
   expect(closing.counts.disposed).toBe(1);
 });
 
+test("a fresh refresh asks again after a read already under way, rather than taking its answer", async () => {
+  const { shared, window: openWindow } = profile();
+  const window = openWindow();
+  const earlier = deferred();
+  window.answers(() => earlier.promise);
+  const polling = window.bar.refresh({ force: true });
+  await flush();
+
+  window.answers(() => Promise.resolve(ok(0)));
+  const fresh = window.bar.refresh({ force: true, fresh: true });
+  await flush();
+  expect(window.counts.read).toBe(1);
+
+  earlier.settle(ok(70));
+  await Promise.all([polling, fresh]);
+  expect(window.counts.read).toBe(2);
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(0);
+  // The fresh claim follows the earlier publication, so the later reading is the one other windows get.
+  expect(shared.read("claude")?.view.snapshot?.windows[0]?.usedPercent).toBe(0);
+});
+
 test("a read that fell over hands the lease straight back", async () => {
   const { coordinator, window } = profile();
   const failing = window();
@@ -576,4 +606,274 @@ test("a window opening beside one that found an agent absent never shows its ite
   expect(joined.of("codex").counts.read).toBe(0);
   expect(joined.bar.isHidden("codex")).toBe(true);
   expect(joined.of("codex").painted.map((view) => view.message)).toEqual([LOADING]);
+});
+
+/** What is on disk, shared by every window's fallback the way the real file is. */
+interface Disk {
+  reading: UsageSnapshot | null;
+  /** While set, reads wait for it, as a slow disk would. */
+  gate: Promise<void> | null;
+}
+
+function fakeFallback(disk: Disk = { reading: null, gate: null }) {
+  let changed: (() => void) | null = null;
+  const counts = { read: 0 };
+  /** The live reading each disk read was handed. */
+  const lives: (UsageSnapshot | null)[] = [];
+  const port: FallbackPort = {
+    read: async (configuration, live) => {
+      counts.read += 1;
+      lives.push(live);
+      const seen = configuration.claudeUsageCacheFallback ? disk.reading : null;
+      await disk.gate;
+      return seen;
+    },
+    watcher: {
+      start: (onChange) => void (changed = onChange),
+      stop: () => void (changed = null),
+      dispose: () => void (changed = null),
+    },
+  };
+  return {
+    port,
+    counts,
+    lives,
+    disk,
+    leave: (left: UsageSnapshot | null) => void (disk.reading = left),
+    changed: () => changed?.(),
+    /** Holds every read until the returned function is called. */
+    slow: (): (() => void) => {
+      let release: () => void = () => {};
+      disk.gate = new Promise((resolve) => (release = resolve));
+      return () => {
+        disk.gate = null;
+        release();
+      };
+    },
+  };
+}
+
+function leftBehind(usedPercent: number, agoMs: number): UsageSnapshot {
+  return {
+    ...snapshot(usedPercent),
+    source: "claude-usage-cache",
+    fetchedAt: new Date(Date.now() - agoMs),
+  };
+}
+
+const down: ProviderResult = { status: "unavailable", message: "The usage service answered 503." };
+
+test("a failed read shows what the agent left on disk beneath the failure, until a read succeeds", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({ fallback: disk.port });
+  disk.leave(leftBehind(33, 60 * 60_000));
+  window.answers(() => Promise.resolve(refusedSilently()));
+  window.bar.start();
+  await flush();
+
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(33);
+  expect(window.last()?.snapshot?.source).toBe("claude-usage-cache");
+  expect(window.last()?.message).toMatch(/^Rate limited, retrying at/);
+
+  window.answers(() => Promise.resolve(ok(7)));
+  await vi.advanceTimersByTimeAsync(63_000);
+  expect(window.last()?.snapshot?.source).toBe("claude-account-api");
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(7);
+  expect(window.last()?.message).toBeNull();
+});
+
+test("a later reading from disk waits until the live one is old, then shows without a request", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({
+    fallback: disk.port,
+    settings: { refreshIntervalSeconds: 3_600 },
+  });
+  window.bar.start();
+  await flush();
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(5);
+
+  await vi.advanceTimersByTimeAsync(61_000);
+  disk.leave(leftBehind(33, 0));
+  window.answers(() => Promise.resolve(down));
+  await window.bar.refresh({ force: true });
+  expect(window.counts.read).toBe(2);
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(5);
+
+  await vi.advanceTimersByTimeAsync(9 * 60_000 + TICK_MS);
+  expect(window.counts.read).toBe(2);
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(33);
+  expect(window.last()?.message).toBe("The usage service answered 503.");
+});
+
+test("the disk is read with the live reading held, which names the account to match", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({ fallback: disk.port });
+  window.bar.start();
+  await flush();
+  expect(disk.lives).toEqual([]);
+
+  await vi.advanceTimersByTimeAsync(61_000);
+  window.answers(() => Promise.resolve(down));
+  await window.bar.refresh({ force: true });
+  expect(disk.lives.map((live) => live?.windows[0]?.usedPercent)).toEqual([5]);
+});
+
+test("a reading from disk for another account than the live one is not shown", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({
+    fallback: disk.port,
+    settings: { refreshIntervalSeconds: 3_600 },
+  });
+  window.answers(() =>
+    Promise.resolve({ status: "ok", snapshot: { ...snapshot(5), account: "ours" } }),
+  );
+  window.bar.start();
+  await flush();
+  await vi.advanceTimersByTimeAsync(11 * 60_000);
+  // Later than the live reading, which is now old enough to give way to it.
+  disk.leave({ ...leftBehind(33, 0), account: "theirs" });
+  window.answers(() => Promise.resolve(down));
+  await window.bar.refresh({ force: true });
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(5);
+
+  disk.leave({ ...leftBehind(33, 0), account: "ours" });
+  disk.changed();
+  await flush();
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(33);
+});
+
+test("a reading that is gone from disk, or now belongs to another account, stops being shown", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({ fallback: disk.port });
+  disk.leave(leftBehind(33, 60 * 60_000));
+  window.answers(() => Promise.resolve(down));
+  await window.bar.refresh({ force: true });
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(33);
+
+  disk.leave(null);
+  await vi.advanceTimersByTimeAsync(61_000);
+  await window.bar.refresh({ force: true });
+  expect(window.last()?.snapshot).toBeNull();
+});
+
+test("a fallback that changes during a refusal is shown without a request, and the wait stands", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({ fallback: disk.port });
+  window.answers(() => Promise.resolve(refused(120_000)));
+  window.bar.start();
+  await flush();
+  expect(window.counts.read).toBe(1);
+  expect(window.last()?.snapshot).toBeNull();
+
+  disk.leave(leftBehind(33, 0));
+  disk.changed();
+  await flush();
+  expect(window.counts.read).toBe(1);
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(33);
+  expect(window.last()?.message).toMatch(/^Rate limited, retrying at/);
+
+  window.answers(() => Promise.resolve(ok(7)));
+  await vi.advanceTimersByTimeAsync(110_000);
+  expect(window.counts.read).toBe(1);
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(window.counts.read).toBe(2);
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(7);
+});
+
+test("the refusal's wait is in force before a slow disk read finishes", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({ fallback: disk.port });
+  disk.leave(leftBehind(33, 0));
+  const release = disk.slow();
+  window.answers(() => Promise.resolve(refused(120_000)));
+  window.bar.start();
+  await flush();
+
+  await window.bar.refresh({ force: true });
+  expect(window.counts.read).toBe(1);
+  expect(window.last()?.message).toMatch(/^Rate limited, retrying at/);
+
+  release();
+  await flush();
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(33);
+});
+
+test("a window that opens during a refusal reads the disk itself, without a request", async () => {
+  const { window } = profile();
+  const first = fakeFallback();
+  const reader = window({ fallback: first.port });
+  reader.answers(() => Promise.resolve(refused(120_000)));
+  reader.bar.start();
+  await flush();
+  first.leave(leftBehind(33, 0));
+  first.changed();
+  await flush();
+
+  const joined = window({ fallback: fakeFallback(first.disk).port });
+  joined.bar.start();
+  await flush();
+  expect(joined.counts.read).toBe(0);
+  expect(joined.last()?.snapshot?.windows[0]?.usedPercent).toBe(33);
+});
+
+test("a fallback that changes while reads work is not even opened", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({ fallback: disk.port });
+  window.bar.start();
+  await flush();
+  disk.leave(leftBehind(33, 0));
+  disk.changed();
+  await flush();
+  expect(disk.counts.read).toBe(0);
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(5);
+});
+
+test("an agent that is not installed is given no fallback", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({ fallback: disk.port });
+  disk.leave(leftBehind(33, 0));
+  window.answers(() => Promise.resolve(notInstalled()));
+  await window.bar.refresh({ force: true });
+  disk.changed();
+  await flush();
+  expect(disk.counts.read).toBe(0);
+  expect(window.last()?.snapshot).toBeNull();
+});
+
+test("turning a fallback off removes its reading, even one a slow read was still bringing back", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({ fallback: disk.port });
+  disk.leave(leftBehind(33, 60 * 60_000));
+  window.answers(() => Promise.resolve(down));
+  await window.bar.refresh({ force: true });
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(33);
+
+  const release = disk.slow();
+  disk.changed();
+  await flush();
+  window.configure({ claudeUsageCacheFallback: false });
+  expect(window.last()?.snapshot).toBeNull();
+  release();
+  await flush();
+  expect(window.last()?.snapshot).toBeNull();
+});
+
+test("a change to a fallback setting reads the disk again but asks no provider", async () => {
+  const disk = fakeFallback();
+  const window = profile().window({ providers: ["claude", "codex"], fallback: disk.port });
+  window.answers(() => Promise.resolve(down));
+  window.bar.start();
+  await flush();
+  await vi.advanceTimersByTimeAsync(2 * 60_000);
+  const reads = window.counts.read;
+  const codexReads = window.of("codex").counts.read;
+  const diskReads = disk.counts.read;
+
+  disk.leave(leftBehind(33, 0));
+  window.configure({ claudeStatusLineFile: "~/limits.json" });
+  await flush();
+  expect(window.counts.read).toBe(reads);
+  expect(window.of("codex").counts.read).toBe(codexReads);
+  expect(disk.counts.read).toBe(diskReads + 1);
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(33);
 });

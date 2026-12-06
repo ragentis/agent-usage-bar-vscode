@@ -31,10 +31,33 @@ const SOURCE_TITLES: Record<SnapshotSource, string> = {
   "claude-account-api": "Claude account",
   "codex-app-server": "Codex account",
   "antigravity-hub": "Antigravity account",
+  "claude-status-line": "Claude Code status line",
+  "claude-usage-cache": "Claude Code usage cache",
+  "codex-session-log": "Codex session logs",
 };
 
+/**
+ * A status line file is dated by when its script last ran, which can be later than when its figures
+ * were measured, so it is not called a reading "as of" that time.
+ */
+function timeWord(source: SnapshotSource): string {
+  return source === "claude-status-line" ? "written" : "as of";
+}
+
 /** The only command links trusted tooltip Markdown may contain. */
-export const TOOLTIP_COMMANDS = ["agentUsageBar.refresh", "agentUsageBar.openSettings"] as const;
+export const TOOLTIP_COMMANDS = [
+  "agentUsageBar.refresh",
+  "agentUsageBar.openSettings",
+  "agentUsageBar.codex.resetLimits",
+] as const;
+
+/**
+ * The claude.ai page that lists limit resets and redeems them. The extension never redeems one: the
+ * page opens in the browser, signed in as the user. The address is written out inside the anchor
+ * because the bundle audit allows it there and nowhere else.
+ */
+const CLAUDE_REDEEM_LINK =
+  '<a href="https://claude.ai/settings/usage">$(link-external) Redeem on claude.ai</a>';
 
 // Chart colors are intended for filled shapes; outline colors may be muted by themes.
 const COLOR = {
@@ -409,7 +432,7 @@ function footerBlock(
   const source = lines(
     dim(
       wrapped(
-        `From ${SOURCE_TITLES[snapshot.source]} · as of ${formatDate(snapshot.fetchedAt, locale)}${age ? ` · ${age}` : ""}`,
+        `From ${SOURCE_TITLES[snapshot.source]} · ${timeWord(snapshot.source)} ${formatDate(snapshot.fetchedAt, locale)}${age ? ` · ${age}` : ""}`,
       ),
     ),
   );
@@ -452,12 +475,24 @@ function cut(text: string): string {
   return `${space > 0 ? kept.slice(0, space) : kept}…`;
 }
 
-function actionsBlock(): string {
+/**
+ * A reading that holds a reset adds a way to spend it: the command for Codex, and for Claude the
+ * claude.ai page where resets are redeemed.
+ */
+function actionsBlock(snapshot: UsageSnapshot | null = null): string {
   const link = (command: string, label: string): string =>
     `<a href="command:${command}">${label}</a>`;
-  return lines(
-    `${link(TOOLTIP_COMMANDS[0], "$(refresh) Refresh")}${INDENT}${dim("·")}${INDENT}${link(TOOLTIP_COMMANDS[1], "$(settings-gear) Settings")}`,
-  );
+  const links = [
+    link(TOOLTIP_COMMANDS[0], "$(refresh) Refresh"),
+    link(TOOLTIP_COMMANDS[1], "$(settings-gear) Settings"),
+  ];
+  if (snapshot?.source === "codex-app-server" && (snapshot.resets ?? 0) > 0) {
+    links.push(link(TOOLTIP_COMMANDS[2], "$(debug-restart) Reset limits"));
+  }
+  if (snapshot?.source === "claude-account-api" && (snapshot.resets ?? 0) > 0) {
+    links.push(CLAUDE_REDEEM_LINK);
+  }
+  return lines(links.join(`${INDENT}${dim("·")}${INDENT}`));
 }
 
 function tooltip(...blocks: string[]): string {
@@ -522,7 +557,7 @@ export function buildTooltip(
     STEP,
     footerBlock(snapshot, age, failure, configuration.locale),
     PAD,
-    actionsBlock(),
+    actionsBlock(snapshot),
     EDGE,
   );
   return tooltip(...blocks);

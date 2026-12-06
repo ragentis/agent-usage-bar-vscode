@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { unavailable, UnstartedWindows, type ProviderResult } from "../../usage";
 import { isNotFound, isRecord, validMessage } from "../../validation";
 import { resolveCodexBinary } from "./codex-binary";
@@ -28,6 +29,9 @@ class CodexSaid extends Error {}
 class CodexMissing extends Error {}
 
 export const INSTALL_REMEDY = "Check that Codex is installed.";
+
+const RESET_OUTCOMES = ["reset", "nothingToReset", "noCredit", "alreadyRedeemed"] as const;
+export type ResetOutcome = (typeof RESET_OUTCOMES)[number];
 
 interface PendingRequest {
   resolve: (value: unknown) => void;
@@ -108,6 +112,41 @@ export class CodexAppServer {
         verbatim: error instanceof CodexSaid,
         ...(error instanceof CodexMissing ? { absent: true } : {}),
       };
+    }
+  }
+
+  /**
+   * Spends one reset credit, which Codex picks, for the account the user was shown. A process holds
+   * the sign-in it started with, so the account is checked on the process that will spend it, and
+   * an account Codex did not name cannot be checked, so it is never spent for. Every call is a new
+   * attempt with its own key, so a second spend always needs a second confirmation, even after an
+   * answer that was lost.
+   */
+  async consumeResetCredit(account: string | null): Promise<ResetOutcome> {
+    if (account === null) {
+      throw new Error("Codex did not name the account, so no reset credit was spent.");
+    }
+    try {
+      await this.ensureStarted();
+      const generation = this.generation;
+      const reading = parseRateLimitsResponse(
+        await this.request("account/rateLimits/read"),
+        new Date(),
+      );
+      if (reading?.account !== account || this.generation !== generation) {
+        throw new Error("The Codex account changed. No reset credit was spent.");
+      }
+      const result = await this.request("account/rateLimitResetCredit/consume", {
+        idempotencyKey: randomUUID(),
+      });
+      const outcome = RESET_OUTCOMES.find((known) => isRecord(result) && result.outcome === known);
+      if (outcome) {
+        return outcome;
+      }
+      throw new Error("Codex did not say whether the reset went through.");
+    } catch (error) {
+      this.stop();
+      throw error;
     }
   }
 

@@ -3,11 +3,18 @@ import { formatMoment } from "../ui/formatting";
 import {
   cappedRetryAt,
   mergeView,
+  shownSnapshot,
   type ProviderId,
   type ProviderResult,
   type ProviderView,
+  type UsageSnapshot,
 } from "../usage";
-import { configurationEffect, providerEnabled, type ExtensionConfiguration } from "./configuration";
+import {
+  configurationEffect,
+  fallbackChanged,
+  providerEnabled,
+  type ExtensionConfiguration,
+} from "./configuration";
 import type { ReadCoordinator } from "./read-coordinator";
 import type { SharedEntry } from "./shared-state";
 
@@ -39,11 +46,29 @@ export interface ProviderWatcher {
   dispose(): void;
 }
 
+/**
+ * A reading the agent left on disk, shown only while the live read fails. Every window reads it for
+ * itself, so it never enters shared state and needs no request.
+ */
+export interface FallbackPort {
+  /**
+   * The reading on disk now under these settings, or null. `live` is the last live reading held,
+   * which names the account a reading from disk must belong to.
+   */
+  read: (
+    configuration: ExtensionConfiguration,
+    live: UsageSnapshot | null,
+  ) => Promise<UsageSnapshot | null>;
+  /** Reports that the reading on disk may have changed. */
+  watcher: ProviderWatcher;
+}
+
 export interface ProviderPort {
   id: ProviderId;
   display: ProviderDisplay;
   read: () => Promise<ProviderResult>;
   watcher: ProviderWatcher;
+  fallback?: FallbackPort;
   stop?: () => void;
   dispose?: () => void;
 }
@@ -62,11 +87,17 @@ interface ProviderState {
   view: ProviderView | null;
   hold: Hold | null;
   inFlight: Promise<ProviderResult> | null;
+  /** The local read under way, until its result is published or its lease handed back. */
+  settling: Promise<void> | null;
   /** Last local read; used only for process idling, not refresh coordination. */
   usedAt: number | null;
   adoptedAt: number;
   /** Scanned on its own schedule, so it is stored separately from the reading. */
   history: DailyTotals | null;
+  /** The last reading taken from disk; `paint` decides whether it is shown. */
+  fromDisk: UsageSnapshot | null;
+  /** Counts disk reads, so one that finishes after a newer read or a settings change is dropped. */
+  diskTurn: number;
 }
 
 interface Provider extends ProviderPort {
@@ -91,9 +122,12 @@ export class UsageBar {
         view: null,
         hold: null,
         inFlight: null,
+        settling: null,
         usedAt: null,
         adoptedAt: 0,
         history: null,
+        fromDisk: null,
+        diskTurn: 0,
       },
     }));
     this.configuration = readConfiguration();
@@ -119,13 +153,18 @@ export class UsageBar {
     for (const provider of this.providers) {
       this.releaseHold(provider);
       provider.watcher.dispose();
+      provider.fallback?.watcher.dispose();
       provider.display.dispose();
       provider.dispose?.();
     }
   }
 
   async refresh(
-    options: { only?: ProviderId; showLoading?: boolean; force?: boolean } = {},
+    /**
+     * `fresh` starts a read after any local read already under way has published, rather than
+     * taking its answer, so a result from before a change on the account cannot follow it.
+     */
+    options: { only?: ProviderId; showLoading?: boolean; force?: boolean; fresh?: boolean } = {},
   ): Promise<void> {
     if (this.disposed) {
       return;
@@ -141,7 +180,9 @@ export class UsageBar {
       }
     }
     await Promise.all(
-      targets.map((provider) => this.refreshProvider(provider, options.force ?? false)),
+      targets.map((provider) =>
+        this.refreshProvider(provider, options.force ?? false, options.fresh ?? false),
+      ),
     );
   }
 
@@ -165,9 +206,16 @@ export class UsageBar {
   handleConfigurationChange(): void {
     const previous = this.configuration;
     this.configuration = this.readConfiguration();
-    switch (configurationEffect(previous, this.configuration)) {
+    const effect = configurationEffect(previous, this.configuration);
+    const disk = fallbackChanged(previous, this.configuration);
+    if (effect === "refresh" || disk) {
+      this.applyConfiguration();
+    }
+    if (disk) {
+      this.reloadDisk();
+    }
+    switch (effect) {
       case "refresh":
-        this.applyConfiguration();
         void this.refresh();
         break;
       case "redraw":
@@ -180,7 +228,11 @@ export class UsageBar {
     return providerEnabled(this.configuration, provider.id);
   }
 
-  private async refreshProvider(provider: Provider, force: boolean): Promise<void> {
+  private async refreshProvider(provider: Provider, force: boolean, fresh = false): Promise<void> {
+    if (fresh) {
+      // A claim taken first would make that earlier publication look newer than this read.
+      await provider.state.settling?.catch(() => undefined);
+    }
     if (!this.enabled(provider)) {
       this.forget(provider);
       return;
@@ -199,11 +251,17 @@ export class UsageBar {
       return;
     }
     provider.state.usedAt = Date.now();
-    try {
-      await this.read(provider);
-    } catch {
+    const settling = this.read(provider).catch(async () => {
       // Release the lease so other windows need not wait after a local read throws.
       await this.reads.abandon(provider.id);
+    });
+    provider.state.settling = settling;
+    try {
+      await settling;
+    } finally {
+      if (provider.state.settling === settling) {
+        provider.state.settling = null;
+      }
     }
   }
 
@@ -235,6 +293,8 @@ export class UsageBar {
     this.paint(provider);
     this.paintDependents(provider);
     await this.reads.publish(provider.id, view, retryAt ?? null, refusals);
+    // After the hold and the publication, so a slow disk cannot delay either.
+    await this.readDisk(provider);
   }
 
   /**
@@ -300,6 +360,8 @@ export class UsageBar {
       provider.state.view = mergeView(provider.state.view, shared.view);
       this.paint(provider);
       this.paintDependents(provider);
+      // A window joining during a failure reads the disk itself, without a request.
+      void this.readDisk(provider);
     }
     return shared;
   }
@@ -336,7 +398,7 @@ export class UsageBar {
       provider.display.hide();
       return;
     }
-    const view = provider.state.view ?? { snapshot: null, message: null };
+    const view = this.withDisk(provider, provider.state.view ?? { snapshot: null, message: null });
     const { hold } = provider.state;
     const held = hold && hold.until.getTime() > Date.now();
     provider.display.render(
@@ -382,6 +444,8 @@ export class UsageBar {
 
   private forget(provider: Provider): void {
     provider.state.view = null;
+    provider.state.fromDisk = null;
+    provider.state.diskTurn += 1;
     provider.state.adoptedAt = 0;
     provider.state.usedAt = null;
     provider.display.hide();
@@ -400,10 +464,60 @@ export class UsageBar {
     return request;
   }
 
+  /**
+   * Replaces what was read from disk with what is there now, while the live read fails; otherwise
+   * forgets it. The disk is the authority, so a reading that is gone, or now belongs to another
+   * account or file, stops being shown.
+   */
+  private async readDisk(provider: Provider): Promise<void> {
+    const turn = ++provider.state.diskTurn;
+    const { fallback } = provider;
+    if (!fallback || this.disposed || !this.enabled(provider) || !failing(provider.state.view)) {
+      provider.state.fromDisk = null;
+      return;
+    }
+    const reading = await fallback
+      .read(this.configuration, provider.state.view?.snapshot ?? null)
+      .catch(() => null);
+    if (turn !== provider.state.diskTurn || this.disposed || !this.enabled(provider)) {
+      return;
+    }
+    provider.state.fromDisk = failing(provider.state.view) ? reading : null;
+    this.paint(provider);
+  }
+
+  /** What was read from a source that has changed is dropped at once, before reading it again. */
+  private reloadDisk(): void {
+    for (const provider of this.providers) {
+      if (provider.state.fromDisk) {
+        provider.state.fromDisk = null;
+        if (provider.state.view && this.enabled(provider)) {
+          this.paint(provider);
+        }
+      }
+      void this.readDisk(provider);
+    }
+  }
+
+  /** Decided at paint time, so a live reading that ages past the limit gives way on the next tick. */
+  private withDisk(provider: Provider, view: ProviderView): ProviderView {
+    const { fromDisk } = provider.state;
+    // A reading kept from before an adopted reading for another account is not shown while the
+    // disk is read again.
+    const otherAccount = Boolean(fromDisk?.account) && fromDisk?.account !== view.snapshot?.account;
+    if (!fromDisk || !failing(view) || otherAccount) {
+      return view;
+    }
+    const snapshot = shownSnapshot(view.snapshot, fromDisk);
+    return snapshot === view.snapshot ? view : { ...view, snapshot };
+  }
+
   private applyConfiguration(): void {
     for (const provider of this.providers) {
       provider.watcher.stop();
+      provider.fallback?.watcher.stop();
       if (this.enabled(provider)) {
+        provider.fallback?.watcher.start(() => void this.readDisk(provider));
         provider.watcher.start(() => {
           void this.refresh({ only: provider.id });
           // The write that triggers a usage refresh also changes that day's history total.
@@ -414,6 +528,11 @@ export class UsageBar {
       }
     }
   }
+}
+
+/** The last read failed and its agent is installed, so a reading from disk may stand in. */
+function failing(view: ProviderView | null): boolean {
+  return view !== null && view.message !== null && view.absent !== true;
 }
 
 function refusalRetryAt(refusals: number): Date {
