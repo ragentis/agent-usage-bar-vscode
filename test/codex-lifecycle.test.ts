@@ -174,6 +174,100 @@ test("an error the server names is what the item says", async () => {
   });
 });
 
+const SPEND = "account/rateLimitResetCredit/consume";
+const ACCOUNT = "00000000-0000-4000-8000-000000000001";
+
+/** Answers the account check a spend makes first, so the spend itself is the next request. */
+async function accountChecked(
+  codex: FakeCodex,
+  reading: unknown = { ...RATE_LIMITS, accountId: ACCOUNT },
+): Promise<void> {
+  codex.answers(reading);
+  await flush();
+}
+
+test("spending a reset credit asks Codex once, under a key of its own", async () => {
+  const world = harness();
+  const spending = world.app.consumeResetCredit(ACCOUNT);
+  const codex = world.latest();
+  await handshake(codex);
+  await accountChecked(codex);
+  codex.answers({ outcome: "reset" });
+  await expect(spending).resolves.toBe("reset");
+
+  const again = world.app.consumeResetCredit(ACCOUNT);
+  await flush();
+  await accountChecked(codex);
+  codex.answers({ outcome: "nothingToReset" });
+  await expect(again).resolves.toBe("nothingToReset");
+
+  const spends = codex.requests.filter((request) => request.method === SPEND);
+  const keys = spends.map((request) => isRecord(request.params) && request.params.idempotencyKey);
+  expect(keys).toHaveLength(2);
+  expect(keys.every((key) => typeof key === "string" && key.length > 0)).toBe(true);
+  expect(new Set(keys).size).toBe(2);
+});
+
+test("a credit is spent only for the account the user was shown", async () => {
+  const world = harness();
+  const spending = world.app.consumeResetCredit(ACCOUNT);
+  // Caught before the reply arrives, so the refusal is never an unhandled rejection.
+  const refused = spending.catch((error: unknown) => error);
+  const codex = world.latest();
+  await handshake(codex);
+  await accountChecked(codex, { ...RATE_LIMITS, accountId: "another-account" });
+
+  expect(await refused).toMatchObject({
+    message: "The Codex account changed. No reset credit was spent.",
+  });
+  expect(codex.requests.map((request) => request.method)).not.toContain(SPEND);
+});
+
+test("an account Codex did not name is never spent for", async () => {
+  const world = harness();
+
+  await expect(world.app.consumeResetCredit(null)).rejects.toThrow(
+    "Codex did not name the account, so no reset credit was spent.",
+  );
+  expect(world.attempts()).toBe(0);
+
+  const spending = world.app.consumeResetCredit(ACCOUNT);
+  const refused = spending.catch((error: unknown) => error);
+  const codex = world.latest();
+  await handshake(codex);
+  // A reply that names no account cannot be matched to the one the user was shown.
+  await accountChecked(codex, RATE_LIMITS);
+
+  expect(await refused).toMatchObject({
+    message: "The Codex account changed. No reset credit was spent.",
+  });
+  expect(codex.requests.map((request) => request.method)).not.toContain(SPEND);
+});
+
+test("an answer that names no known outcome is not taken for a reset", async () => {
+  const world = harness();
+  const spending = world.app.consumeResetCredit(ACCOUNT);
+  const codex = world.latest();
+  await handshake(codex);
+  await accountChecked(codex);
+  codex.answers({ outcome: "somethingNew" });
+
+  await expect(spending).rejects.toThrow("Codex did not say whether the reset went through.");
+  expect(codex.killed).toBe(1);
+});
+
+test("a refused reset says what Codex said", async () => {
+  const world = harness();
+  const spending = world.app.consumeResetCredit(ACCOUNT);
+  const codex = world.latest();
+  await handshake(codex);
+  await accountChecked(codex);
+  const id = codex.requests.at(-1)?.id;
+  codex.says(`${JSON.stringify({ jsonrpc: "2.0", id, error: { message: "Not signed in" } })}\n`);
+
+  await expect(spending).rejects.toThrow("Not signed in");
+});
+
 test("a server that answers with an error is replaced before the next read", async () => {
   const world = harness();
   const reading = world.app.readUsage();

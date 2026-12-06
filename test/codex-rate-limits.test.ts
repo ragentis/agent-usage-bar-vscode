@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { parseRateLimitsResponse } from "../src/providers/codex/codex-rate-limits";
+import { MAX_RESET_EXPIRIES } from "../src/usage";
 
 const fetchedAt = new Date("2026-08-02T12:12:53.681Z");
 
@@ -28,6 +29,14 @@ test("classifies by window duration rather than by primary or secondary position
   expect(snapshot).toMatchObject({ source: "codex-app-server", plan: "plus" });
 });
 
+test("keeps the account the reply names, which a session log must match", () => {
+  const account = "00000000-0000-4000-8000-000000000001";
+  expect(parseRateLimitsResponse({ ...response, accountId: account }, fetchedAt)?.account).toBe(
+    account,
+  );
+  expect(parseRateLimitsResponse(response, fetchedAt)?.account).toBeNull();
+});
+
 test("orders both windows when the plan carries a session bucket too", () => {
   const snapshot = parseRateLimitsResponse(
     {
@@ -46,6 +55,7 @@ test("orders both windows when the plan carries a session bucket too", () => {
 
 test("reports available reset credits and a usable balance", () => {
   expect(parseRateLimitsResponse(response, fetchedAt)?.credits).toBe("1 reset credit");
+  expect(parseRateLimitsResponse(response, fetchedAt)?.resets).toBe(1);
   expect(
     parseRateLimitsResponse(
       {
@@ -58,9 +68,10 @@ test("reports available reset credits and a usable balance", () => {
   expect(
     parseRateLimitsResponse({ rateLimits: response.rateLimits }, fetchedAt)?.credits,
   ).toBeNull();
+  expect(parseRateLimitsResponse({ rateLimits: response.rateLimits }, fetchedAt)?.resets).toBe(0);
 });
 
-test("dates the soonest reset credit that can still be spent", () => {
+test("dates every reset credit that can still be spent, soonest first", () => {
   const withCredits = (credits: unknown[]) =>
     parseRateLimitsResponse(
       {
@@ -69,19 +80,40 @@ test("dates the soonest reset credit that can still be spent", () => {
       },
       fetchedAt,
     );
+  const dates = (credits: unknown[]) =>
+    withCredits(credits)?.resetExpiries?.map(({ at, count }) => `${at.toISOString()} ×${count}`);
 
   expect(
-    withCredits([
+    dates([
       { status: "available", expiresAt: 1_786_555_916 },
       { status: "available", expiresAt: 1_786_300_000 },
       { status: "used", expiresAt: 1_786_100_000 },
-    ])?.creditsExpireAt?.toISOString(),
-  ).toBe("2026-08-09T18:26:40.000Z");
-  expect(withCredits([{ status: "used", expiresAt: 1_786_300_000 }])?.creditsExpireAt).toBeNull();
+      { status: "available", expiresAt: null },
+    ]),
+  ).toEqual(["2026-08-09T18:26:40.000Z ×1", "2026-08-12T17:31:56.000Z ×1"]);
   expect(
-    withCredits([{ status: "available", expiresAt: 1_754_000_000 }])?.creditsExpireAt,
-  ).toBeNull();
-  expect(parseRateLimitsResponse(response, fetchedAt)?.creditsExpireAt).toBeNull();
+    dates([
+      { status: "available", expiresAt: 1_786_300_000 },
+      { status: "available", expiresAt: 1_786_300_000 },
+    ]),
+  ).toEqual(["2026-08-09T18:26:40.000Z ×2"]);
+  expect(dates([{ status: "used", expiresAt: 1_786_300_000 }])).toEqual([]);
+  expect(dates([{ status: "available", expiresAt: 1_754_000_000 }])).toEqual([]);
+  // Past the times the list keeps, later ones are left out, but the kept counts stay whole.
+  expect(
+    dates(
+      Array.from({ length: 30 }, (_, index) => ({
+        status: "available",
+        expiresAt: 1_786_300_000 + Math.floor(index / 2) * 86_400,
+      })),
+    ),
+  ).toEqual(
+    Array.from(
+      { length: MAX_RESET_EXPIRIES },
+      (_, index) => `${new Date((1_786_300_000 + index * 86_400) * 1_000).toISOString()} ×2`,
+    ),
+  );
+  expect(parseRateLimitsResponse(response, fetchedAt)?.resetExpiries).toEqual([]);
 });
 
 test("surfaces a stopped account", () => {
