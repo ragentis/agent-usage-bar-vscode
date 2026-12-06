@@ -516,12 +516,15 @@ test("every element and every attribute the tooltip writes survives the renderer
   }
 });
 
+const CLAUDE_PAGE = "https://claude.ai/settings/usage";
+
 function links(text: string): string[] {
   return [...text.matchAll(/href="([^"]+)"/g)].map(([, target]) => target ?? "");
 }
 
-test("the only links on the tooltip are its own commands", () => {
+test("the only links on the tooltip are its own commands and the claude.ai usage page", () => {
   const codex = { source: "codex-app-server", credits: "2 reset credits", resets: 2 } as const;
+  const claude = { credits: "1 limit reset", resets: 1 } as const;
 
   expect(links(tooltip({ blocked: "stopped", credits: "none" }, "failed"))).toEqual(
     TOOLTIP_COMMANDS.slice(0, 2).map((command) => `command:${command}`),
@@ -529,11 +532,27 @@ test("the only links on the tooltip are its own commands", () => {
   expect(links(tooltip(codex, "failed"))).toEqual(
     TOOLTIP_COMMANDS.map((command) => `command:${command}`),
   );
+  expect(links(tooltip(claude, "failed"))).toEqual([
+    ...TOOLTIP_COMMANDS.slice(0, 2).map((command) => `command:${command}`),
+    CLAUDE_PAGE,
+  ]);
   expect(TOOLTIP_COMMANDS).toEqual([
     "agentUsageBar.refresh",
     "agentUsageBar.openSettings",
     "agentUsageBar.codex.resetLimits",
   ]);
+});
+
+test("a Claude reading links to claude.ai only while it holds a limit reset", () => {
+  const claude = { credits: "1 limit reset", resets: 1 } as const;
+
+  expect(links(tooltip(claude))).toContain(CLAUDE_PAGE);
+  expect(links(tooltip({ ...claude, credits: null, resets: 0 }))).not.toContain(CLAUDE_PAGE);
+  expect(links(tooltip({ ...claude, resets: undefined }))).not.toContain(CLAUDE_PAGE);
+  // Claude Code's own files hold no resets, and Codex credits are not redeemed on claude.ai.
+  for (const source of ["claude-status-line", "claude-usage-cache", "codex-app-server"] as const) {
+    expect(links(tooltip({ ...claude, source }))).not.toContain(CLAUDE_PAGE);
+  }
 });
 
 test("a Codex reading offers to spend a reset credit only while it holds one", () => {

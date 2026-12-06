@@ -51,6 +51,14 @@ export const TOOLTIP_COMMANDS = [
   "agentUsageBar.codex.resetLimits",
 ] as const;
 
+/**
+ * The claude.ai page that lists limit resets and redeems them. The extension never redeems one: the
+ * page opens in the browser, signed in as the user. The address is written out inside the anchor
+ * because the bundle audit allows it there and nowhere else.
+ */
+const CLAUDE_REDEEM_LINK =
+  '<a href="https://claude.ai/settings/usage">$(link-external) Redeem on claude.ai</a>';
+
 // Chart colors are intended for filled shapes; outline colors may be muted by themes.
 const COLOR = {
   dim: "var(--vscode-descriptionForeground)",
@@ -467,7 +475,10 @@ function cut(text: string): string {
   return `${space > 0 ? kept.slice(0, space) : kept}…`;
 }
 
-/** A reading that holds a reset the extension can spend adds the link that spends it. */
+/**
+ * A reading that holds a reset adds a way to spend it: the command for Codex, and for Claude the
+ * claude.ai page where resets are redeemed.
+ */
 function actionsBlock(snapshot: UsageSnapshot | null = null): string {
   const link = (command: string, label: string): string =>
     `<a href="command:${command}">${label}</a>`;
@@ -477,6 +488,9 @@ function actionsBlock(snapshot: UsageSnapshot | null = null): string {
   ];
   if (snapshot?.source === "codex-app-server" && (snapshot.resets ?? 0) > 0) {
     links.push(link(TOOLTIP_COMMANDS[2], "$(debug-restart) Reset limits"));
+  }
+  if (snapshot?.source === "claude-account-api" && (snapshot.resets ?? 0) > 0) {
+    links.push(CLAUDE_REDEEM_LINK);
   }
   return lines(links.join(`${INDENT}${dim("·")}${INDENT}`));
 }

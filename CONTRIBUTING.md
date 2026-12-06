@@ -135,7 +135,7 @@ The build writes two untracked files. `dist/extension.js` is the shipped extensi
 | --- | --- |
 | Runtime dependencies | Any entry under `dependencies`. |
 | Bundle inputs | An input that did not come from `src/`. |
-| Network targets | Any written-out URL other than the allowed usage and profile endpoints and the loopback origin. |
+| Network targets | Any written-out URL other than the allowed usage and profile endpoints and the loopback origin. The claude.ai usage page passes only as the tooltip link's `href`. |
 | `node:fs` members | Anything the bundle reaches for beyond `readFile`, `readdir`, `stat`, `lstat`, `existsSync`, and `watch`. |
 | `node:child_process` members | Anything beyond `spawn`, plus a literal `shell: true`. |
 | `node:net` members | Anything beyond `createServer`, which finds a free port for the Antigravity hub. |

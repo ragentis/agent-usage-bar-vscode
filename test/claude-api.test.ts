@@ -216,6 +216,7 @@ test("counts usable limit resets and dates the soonest to lapse", () => {
     fetchedAt,
   );
   expect(snapshot?.credits).toBe("3 limit resets");
+  expect(snapshot?.resets).toBe(3);
   expect(snapshot?.creditsExpireAt?.toISOString()).toBe("2026-08-22T16:00:00.000Z");
 });
 

@@ -146,7 +146,7 @@ export function parseLimitResets(
 function credits(
   value: Record<string, unknown>,
   now: Date,
-): { summary: string | null; expiresAt: Date | null } {
+): { summary: string | null; expiresAt: Date | null; resets: number } {
   const resets = parseLimitResets(value.cedar_ember, now);
   const available =
     resets.count > 0 ? `${resets.count} limit reset${resets.count === 1 ? "" : "s"}` : null;
@@ -154,6 +154,7 @@ function credits(
     summary:
       [extraUsageSummary(value), available].filter((part) => part !== null).join(" · ") || null,
     expiresAt: available ? resets.expiresAt : null,
+    resets: resets.count,
   };
 }
 
@@ -169,13 +170,14 @@ export function parseClaudeUsageResponse(
   if (windows.length === 0) {
     return null;
   }
-  const { summary, expiresAt } = credits(value, fetchedAt);
+  const { summary, expiresAt, resets } = credits(value, fetchedAt);
   return {
     windows,
     plan,
     blocked: blockedReason(value),
     credits: summary,
     creditsExpireAt: expiresAt,
+    resets,
     fetchedAt,
     source: "claude-account-api",
   };
