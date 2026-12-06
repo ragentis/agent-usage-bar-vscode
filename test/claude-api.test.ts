@@ -11,7 +11,7 @@ import {
   parseUsageLimits,
 } from "../src/providers/claude/claude-api";
 import { newestCliVersion, PINNED_CLI_VERSION } from "../src/providers/claude/claude-cli-version";
-import { fileSource } from "../src/providers/claude/claude-credentials";
+import { fileSource, noSignInMessage } from "../src/providers/claude/claude-credentials";
 import { MAX_RETRY_WAIT_MS, type ProviderResult } from "../src/usage";
 
 const fetchedAt = new Date("2026-08-02T11:36:00Z");
@@ -200,7 +200,7 @@ function grant(overrides: Record<string, unknown> = {}): Record<string, unknown>
   };
 }
 
-test("counts usable limit resets and dates the soonest to lapse", () => {
+test("counts usable limit resets and dates each one, soonest first", () => {
   const snapshot = parseClaudeUsageResponse(
     {
       ...response,
@@ -215,8 +215,27 @@ test("counts usable limit resets and dates the soonest to lapse", () => {
     null,
     fetchedAt,
   );
-  expect(snapshot?.credits).toBe("3 limit resets");
-  expect(snapshot?.creditsExpireAt?.toISOString()).toBe("2026-08-22T16:00:00.000Z");
+  // The tooltip writes the count as it draws, so a reset that lapses leaves it.
+  expect(snapshot?.credits).toBeNull();
+  expect(snapshot?.resets).toBe(3);
+  expect(
+    snapshot?.resetExpiries?.map(({ at, count }) => ({ at: at.toISOString(), count })),
+  ).toEqual([
+    { at: "2026-08-22T16:00:00.000Z", count: 2 },
+    { at: "2026-09-01T00:00:00.000Z", count: 1 },
+  ]);
+});
+
+test("a grant holding any number of resets is one time with its whole count", () => {
+  const { count, expiries } = parseLimitResets(
+    {
+      eligible: true,
+      grants: [grant({ resets_left: 1_000_000, ends_at: "2026-09-01T00:00:00Z" })],
+    },
+    fetchedAt,
+  );
+  expect(count).toBe(1_000_000);
+  expect(expiries).toEqual([{ at: new Date("2026-09-01T00:00:00Z"), count: 1_000_000 }]);
 });
 
 test("a reset that cannot be used is not counted", () => {
@@ -234,7 +253,7 @@ test("a reset that cannot be used is not counted", () => {
       },
       fetchedAt,
     ),
-  ).toEqual({ count: 0, expiresAt: null });
+  ).toEqual({ count: 0, expiries: [] });
 });
 
 test("an ineligible or missing block shows no resets, and the rest of the reading stands", () => {
@@ -247,12 +266,12 @@ test("an ineligible or missing block shows no resets, and the rest of the readin
     fetchedAt,
   );
   expect(ineligible?.credits).toBeNull();
-  expect(ineligible?.creditsExpireAt).toBeNull();
+  expect(ineligible?.resetExpiries).toEqual([]);
   expect(ineligible?.windows).toHaveLength(3);
-  expect(parseLimitResets(null, fetchedAt)).toEqual({ count: 0, expiresAt: null });
+  expect(parseLimitResets(null, fetchedAt)).toEqual({ count: 0, expiries: [] });
 });
 
-test("limit resets sit beside extra usage in one summary", () => {
+test("limit resets are counted apart from extra usage", () => {
   const snapshot = parseClaudeUsageResponse(
     {
       ...response,
@@ -262,7 +281,8 @@ test("limit resets sit beside extra usage in one summary", () => {
     null,
     fetchedAt,
   );
-  expect(snapshot?.credits).toBe("48% of extra usage · 1 limit reset");
+  expect(snapshot?.credits).toBe("48% of extra usage");
+  expect(snapshot?.resets).toBe(1);
 });
 
 test("the CLI version is the pinned release unless an installed one is newer", () => {
@@ -562,12 +582,21 @@ test("a sign-in that cannot work is not spent on a request", async () => {
   const expired = refusal(await fetchClaudeUsage(await signedIn(Date.now() - 1)));
   expect(expired.message).toMatch(/expired/);
 
-  const missing = refusal(
-    await fetchClaudeUsage([fileSource(await fs.mkdtemp(path.join(os.tmpdir(), "empty-")))]),
-  );
+  const empty = [fileSource(await fs.mkdtemp(path.join(os.tmpdir(), "empty-")))];
+  // A token in the developer's own environment would change the message.
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "");
+  const missing = refusal(await fetchClaudeUsage(empty));
   expect(missing.message).toMatch(/No Claude Code sign-in/);
   expect(missing.absent).toBe(true);
   expect(expired.absent).toBeUndefined();
+
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-from-setup-token");
+  const tokenOnly = refusal(await fetchClaudeUsage(empty));
+  vi.unstubAllEnvs();
+  expect(tokenOnly.message).toBe(
+    noSignInMessage(process.platform, { CLAUDE_CODE_OAUTH_TOKEN: "set" }),
+  );
+  expect(tokenOnly.message).not.toContain("sk-ant");
 
   expect(calls).toHaveLength(0);
 });
