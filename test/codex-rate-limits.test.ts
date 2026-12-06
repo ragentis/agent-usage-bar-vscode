@@ -53,18 +53,18 @@ test("orders both windows when the plan carries a session bucket too", () => {
   ]);
 });
 
-test("reports available reset credits and a usable balance", () => {
-  expect(parseRateLimitsResponse(response, fetchedAt)?.credits).toBe("1 reset credit");
+test("reports available reset credits apart from a usable balance, which the tooltip counts", () => {
+  expect(parseRateLimitsResponse(response, fetchedAt)?.credits).toBeNull();
   expect(parseRateLimitsResponse(response, fetchedAt)?.resets).toBe(1);
-  expect(
-    parseRateLimitsResponse(
-      {
-        rateLimits: { ...response.rateLimits, credits: { hasCredits: true, balance: "12.50" } },
-        rateLimitResetCredits: { availableCount: 2 },
-      },
-      fetchedAt,
-    )?.credits,
-  ).toBe("12.50 · 2 reset credits");
+  const both = parseRateLimitsResponse(
+    {
+      rateLimits: { ...response.rateLimits, credits: { hasCredits: true, balance: "12.50" } },
+      rateLimitResetCredits: { availableCount: 2 },
+    },
+    fetchedAt,
+  );
+  expect(both?.credits).toBe("12.50");
+  expect(both?.resets).toBe(2);
   expect(
     parseRateLimitsResponse({ rateLimits: response.rateLimits }, fetchedAt)?.credits,
   ).toBeNull();
@@ -72,16 +72,18 @@ test("reports available reset credits and a usable balance", () => {
 });
 
 test("dates every reset credit that can still be spent, soonest first", () => {
-  const withCredits = (credits: unknown[]) =>
+  const withCredits = (credits: unknown[], availableCount: number) =>
     parseRateLimitsResponse(
       {
         rateLimits: response.rateLimits,
-        rateLimitResetCredits: { availableCount: 2, credits },
+        rateLimitResetCredits: { availableCount, credits },
       },
       fetchedAt,
     );
-  const dates = (credits: unknown[]) =>
-    withCredits(credits)?.resetExpiries?.map(({ at, count }) => `${at.toISOString()} ×${count}`);
+  const dates = (credits: unknown[], availableCount = 2) =>
+    withCredits(credits, availableCount)?.resetExpiries?.map(
+      ({ at, count }) => `${at.toISOString()} ×${count}`,
+    );
 
   expect(
     dates([
@@ -97,6 +99,14 @@ test("dates every reset credit that can still be spent, soonest first", () => {
       { status: "available", expiresAt: 1_786_300_000 },
     ]),
   ).toEqual(["2026-08-09T18:26:40.000Z ×2"]);
+  // More dated than Codex counts are cut to its count, the latest first.
+  expect(
+    dates([
+      { status: "available", expiresAt: 1_786_555_916 },
+      { status: "available", expiresAt: 1_786_300_000 },
+      { status: "available", expiresAt: 1_786_300_000 },
+    ]),
+  ).toEqual(["2026-08-09T18:26:40.000Z ×2"]);
   expect(dates([{ status: "used", expiresAt: 1_786_300_000 }])).toEqual([]);
   expect(dates([{ status: "available", expiresAt: 1_754_000_000 }])).toEqual([]);
   // Past the times the list keeps, later ones are left out, but the kept counts stay whole.
@@ -106,6 +116,7 @@ test("dates every reset credit that can still be spent, soonest first", () => {
         status: "available",
         expiresAt: 1_786_300_000 + Math.floor(index / 2) * 86_400,
       })),
+      30,
     ),
   ).toEqual(
     Array.from(

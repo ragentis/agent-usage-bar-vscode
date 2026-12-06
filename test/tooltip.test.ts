@@ -523,8 +523,8 @@ function links(text: string): string[] {
 }
 
 test("the only links on the tooltip are its own commands and the claude.ai usage page", () => {
-  const codex = { source: "codex-app-server", credits: "2 reset credits", resets: 2 } as const;
-  const claude = { credits: "1 limit reset", resets: 1 } as const;
+  const codex = { source: "codex-app-server", credits: null, resets: 2 } as const;
+  const claude = { credits: null, resets: 1 } as const;
 
   expect(links(tooltip({ blocked: "stopped", credits: "none" }, "failed"))).toEqual(
     TOOLTIP_COMMANDS.slice(0, 2).map((command) => `command:${command}`),
@@ -544,7 +544,7 @@ test("the only links on the tooltip are its own commands and the claude.ai usage
 });
 
 test("a Claude reading links to claude.ai only while it holds a limit reset", () => {
-  const claude = { credits: "1 limit reset", resets: 1 } as const;
+  const claude = { credits: null, resets: 1 } as const;
 
   expect(links(tooltip(claude))).toContain(CLAUDE_PAGE);
   expect(links(tooltip({ ...claude, credits: null, resets: 0 }))).not.toContain(CLAUDE_PAGE);
@@ -557,7 +557,7 @@ test("a Claude reading links to claude.ai only while it holds a limit reset", ()
 
 test("a Codex reading offers to spend a reset credit only while it holds one", () => {
   const reset = "command:agentUsageBar.codex.resetLimits";
-  const codex = { source: "codex-app-server", credits: "1 reset credit", resets: 1 } as const;
+  const codex = { source: "codex-app-server", credits: null, resets: 1 } as const;
 
   expect(links(tooltip(codex))).toContain(reset);
   expect(links(tooltip({ ...codex, credits: null, resets: 0 }))).not.toContain(reset);
@@ -750,7 +750,8 @@ test("credits say when each of them expires, naming a shared date once", () => {
   const date = /\w+ \d+, \d\d:\d\d/.source;
   const one = tooltip(
     {
-      credits: "1 reset credit",
+      source: "codex-app-server",
+      credits: null,
       resets: 1,
       resetExpiries: [lapsing(new Date("2026-08-12T17:31:00Z"))],
     },
@@ -759,7 +760,8 @@ test("credits say when each of them expires, naming a shared date once", () => {
   );
   const three = tooltip(
     {
-      credits: "3 reset credits",
+      source: "codex-app-server",
+      credits: null,
       resets: 3,
       resetExpiries: [
         lapsing(new Date("2026-08-12T17:31:00Z"), 2),
@@ -777,7 +779,7 @@ test("credits say when each of them expires, naming a shared date once", () => {
   expect(credits).toBe("  Credits · 3 reset credits");
   expect(first).toMatch(new RegExp(`^ {2}2 expire ${date}$`));
   expect(second).toMatch(new RegExp(`^ {2}1 expires ${date}$`));
-  expect(tooltip({ credits: "2 reset credits" })).not.toContain("expire");
+  expect(tooltip({ source: "codex-app-server", credits: null, resets: 2 })).not.toContain("expire");
 });
 
 test("one date that only some of the resets lapse on says how many", () => {
@@ -785,14 +787,10 @@ test("one date that only some of the resets lapse on says how many", () => {
   const lapse = lapsing(new Date("2026-08-12T17:31:00Z"), 2);
 
   expect(
-    creditLines(
-      tooltip({ credits: "3 limit resets", resets: 3, resetExpiries: [lapse] }, null, options),
-    )[0],
+    creditLines(tooltip({ credits: null, resets: 3, resetExpiries: [lapse] }, null, options))[0],
   ).toMatch(/^ {2}Credits · 3 limit resets · 2 expire \w+ \d+, \d\d:\d\d$/);
   expect(
-    creditLines(
-      tooltip({ credits: "2 limit resets", resets: 2, resetExpiries: [lapse] }, null, options),
-    )[0],
+    creditLines(tooltip({ credits: null, resets: 2, resetExpiries: [lapse] }, null, options))[0],
   ).toMatch(/^ {2}Credits · 2 limit resets · expire \w+ \d+, \d\d:\d\d$/);
 });
 
@@ -800,7 +798,7 @@ test("past three dates, the rest of the resets are counted, not listed", () => {
   const day = (offset: number) => new Date(now.getTime() + offset * 86_400_000);
   const lines = creditLines(
     tooltip({
-      credits: "12 reset credits",
+      credits: null,
       resets: 12,
       resetExpiries: [1, 2, 3, 4].map((offset) => lapsing(day(offset), 3)),
     }),
@@ -812,7 +810,7 @@ test("past three dates, the rest of the resets are counted, not listed", () => {
   // Times past those stored, and resets that never lapse, are in the rest too.
   const cut = creditLines(
     tooltip({
-      credits: "12 reset credits",
+      credits: null,
       resets: 12,
       resetExpiries: Array.from({ length: 10 }, (_, index) => lapsing(day(index + 1))),
     }),
@@ -820,24 +818,33 @@ test("past three dates, the rest of the resets are counted, not listed", () => {
   expect(cut[4]).toBe("  9 more");
 });
 
-test("a reset that lapsed since the reading is neither dated nor offered", () => {
+test("a reset that lapsed since the reading is neither counted, dated, nor offered", () => {
   const lapsed = new Date(now.getTime() - 60_000);
   const later = new Date(now.getTime() + 86_400_000);
-  const codex = { source: "codex-app-server", credits: "1 reset credit", resets: 1 } as const;
+  const codex = { source: "codex-app-server", credits: null, resets: 1 } as const;
   const reset = "command:agentUsageBar.codex.resetLimits";
 
   const gone = tooltip({ ...codex, resetExpiries: [lapsing(lapsed)] });
-  expect(gone).not.toContain("expire");
+  expect(gone).not.toContain("Credits");
   expect(links(gone)).not.toContain(reset);
+  // A balance beside the resets stays when they are gone.
+  expect(
+    creditLines(tooltip({ ...codex, credits: "12.50", resetExpiries: [lapsing(lapsed)] }))[0],
+  ).toBe("  Credits · 12.50");
 
   const left = tooltip({
     ...codex,
-    credits: "4 reset credits",
     resets: 4,
     resetExpiries: [lapsing(lapsed, 3), lapsing(later)],
   });
-  expect(left).toContain("· 1 expires ");
+  expect(creditLines(left)[0]).toMatch(/^ {2}Credits · 1 reset credit · expires /);
   expect(links(left)).toContain(reset);
+  // The provider's count bounds the total, even where it dates more resets than that.
+  expect(
+    creditLines(
+      tooltip({ ...codex, resets: 2, resetExpiries: [lapsing(later), lapsing(later, 2)] }),
+    )[0],
+  ).toMatch(/^ {2}Credits · 2 reset credits/);
   // Every counted reset lapsing together takes the offer away, however many there were.
   expect(
     links(tooltip({ ...codex, resets: 3, resetExpiries: [lapsing(lapsed, 3)] })),
@@ -848,7 +855,7 @@ test("a reset that lapsed since the reading is neither dated nor offered", () =>
     reset,
   );
   expect(
-    links(tooltip({ credits: "1 limit reset", resets: 1, resetExpiries: [lapsing(lapsed)] })),
+    links(tooltip({ credits: null, resets: 1, resetExpiries: [lapsing(lapsed)] })),
   ).not.toContain(CLAUDE_PAGE);
 });
 

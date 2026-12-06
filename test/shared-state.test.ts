@@ -30,7 +30,7 @@ const snapshot: UsageSnapshot = {
   ],
   plan: "plus",
   blocked: null,
-  credits: "3 reset credits",
+  credits: "48% of extra usage",
   resetExpiries: [
     { at: new Date("2026-08-12T17:31:56Z"), count: 2 },
     { at: new Date("2026-09-01T00:00:00Z"), count: 1 },
@@ -364,6 +364,51 @@ test("an entry from a version that kept only the soonest expiry reads back with 
   ]);
 });
 
+test("an entry whose text already names the resets keeps its count and names them once", async () => {
+  const stored = (credits: string, resets?: number) => ({
+    "sharedUsage.v1.codex": {
+      readAt: 1_754_000_000_000,
+      snapshot: {
+        windows: [{ kind: "session", usedPercent: 10, resetsAt: null }],
+        credits,
+        ...(resets === undefined ? {} : { resets }),
+        fetchedAt: 1_754_000_000_500,
+        source: "codex-app-server",
+      },
+    },
+  });
+  const shared = new SharedUsageState(memento(stored("12.50 · 2 reset credits", 2)));
+
+  expect(shared.read("codex")?.view.snapshot).toMatchObject({ credits: "12.50", resets: 2 });
+  // A claim writes the reading back, and the count survives it for every window.
+  await shared.claim("codex", "window-b");
+  expect(shared.read("codex")?.view.snapshot).toMatchObject({ credits: "12.50", resets: 2 });
+
+  // Without a count, the text is the only record of the resets, so it is kept as it was shown.
+  const uncounted = new SharedUsageState(memento(stored("3 reset credits"))).read("codex");
+  expect(uncounted?.view.snapshot).toMatchObject({ credits: "3 reset credits", resets: 0 });
+});
+
+test("a balance and the reset count travel apart, and a count of none adds nothing", async () => {
+  const shared = new SharedUsageState(memento());
+  await shared.publish("codex", {
+    owner: "abc",
+    view: {
+      snapshot: { ...snapshot, source: "codex-app-server", credits: null, resets: 2 },
+      message: null,
+    },
+    retryAt: null,
+  });
+  expect(shared.read("codex")?.view.snapshot).toMatchObject({ credits: null, resets: 2 });
+
+  await shared.publish("codex", {
+    owner: "abc",
+    view: { snapshot: { ...snapshot, credits: "12.50", resets: 0 }, message: null },
+    retryAt: null,
+  });
+  expect(shared.read("codex")?.view.snapshot).toMatchObject({ credits: "12.50", resets: 0 });
+});
+
 test("what this window publishes is the shape v1 names", async () => {
   const store = new Map<string, unknown>();
   const shared = new SharedUsageState({
@@ -395,8 +440,9 @@ test("what this window publishes is the shape v1 names", async () => {
         ],
         plan: "pro",
         blocked: null,
-        credits: "1 reset credit",
+        credits: "48% of extra usage",
         resetExpiries: [{ at: new Date(1_754_600_000_000), count: 1 }],
+        resets: 1,
         fetchedAt: new Date(1_754_000_000_500),
         source: "claude-account-api",
       },
@@ -428,8 +474,11 @@ test("what this window publishes is the shape v1 names", async () => {
       ],
       plan: "pro",
       blocked: null,
-      credits: "1 reset credit",
+      creditsBalance: "48% of extra usage",
+      // Older versions show this text as it stands, so it still names the resets.
+      credits: "48% of extra usage · 1 limit reset",
       resetExpiries: [{ at: 1_754_600_000_000, count: 1 }],
+      resets: 1,
       // Older versions read only the soonest, from the field they know.
       creditsExpireAt: 1_754_600_000_000,
       fetchedAt: 1_754_000_000_500,

@@ -36,6 +36,7 @@ export interface UsageSnapshot {
   plan: string | null;
   /** Reason the account is stopped regardless of percentage, or null when it is running. */
   blocked: string | null;
+  /** A credit balance or extra usage. Resets are left out: the tooltip counts those as it draws. */
   credits: string | null;
   /**
    * When the resets that can still be spent lapse, soonest first, with how many lapse at each time,
@@ -56,6 +57,15 @@ export interface ResetExpiry {
 }
 
 export const MAX_RESET_EXPIRIES = 10;
+
+/** How each provider names its resets: Codex sells reset credits, Claude grants limit resets. */
+export function resetSummary(source: SnapshotSource, count: number): string | null {
+  if (count <= 0) {
+    return null;
+  }
+  const noun = source === "codex-app-server" ? "reset credit" : "limit reset";
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
 
 /**
  * Merges resets that lapse at the same time, soonest first, and keeps no more times than the

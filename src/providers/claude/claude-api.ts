@@ -151,12 +151,9 @@ function credits(
   now: Date,
 ): { summary: string | null; expiries: ResetExpiry[]; resets: number } {
   const resets = parseLimitResets(value.cedar_ember, now);
-  const available =
-    resets.count > 0 ? `${resets.count} limit reset${resets.count === 1 ? "" : "s"}` : null;
   return {
-    summary:
-      [extraUsageSummary(value), available].filter((part) => part !== null).join(" · ") || null,
-    expiries: available ? resets.expiries : [],
+    summary: extraUsageSummary(value),
+    expiries: resets.count > 0 ? resets.expiries : [],
     resets: resets.count,
   };
 }

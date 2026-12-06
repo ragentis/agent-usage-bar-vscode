@@ -75,18 +75,30 @@ function expiries(resetCredits: Record<string, unknown>, now: Date): ResetExpiry
   );
 }
 
+/**
+ * The count is what Codex says can be spent, so a list dating more credits than that is cut to it
+ * from the latest end, and the dates never contradict the total beside them.
+ */
+function withinCount(listed: ResetExpiry[], count: number): ResetExpiry[] {
+  let left = count;
+  return listed.flatMap((expiry) => {
+    const kept = Math.min(expiry.count, left);
+    left -= kept;
+    return kept > 0 ? [{ ...expiry, count: kept }] : [];
+  });
+}
+
 function parseCredits(
   rateLimits: Record<string, unknown>,
   value: unknown,
   now: Date,
 ): { summary: string | null; expiries: ResetExpiry[]; resets: number } {
-  const balance = creditBalance(rateLimits.credits);
   const resetCredits = isRecord(value) ? value : null;
   const count = typeof resetCredits?.availableCount === "number" ? resetCredits.availableCount : 0;
-  const available = count > 0 ? `${count} reset credit${count === 1 ? "" : "s"}` : null;
+  const available = Number.isInteger(count) && count > 0;
   return {
-    summary: [balance, available].filter((part) => part !== null).join(" · ") || null,
-    expiries: resetCredits && available ? expiries(resetCredits, now) : [],
+    summary: creditBalance(rateLimits.credits),
+    expiries: resetCredits && available ? withinCount(expiries(resetCredits, now), count) : [],
     resets: available ? count : 0,
   };
 }

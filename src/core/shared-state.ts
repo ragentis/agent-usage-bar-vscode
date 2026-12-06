@@ -1,5 +1,6 @@
 import {
   MAX_RETRY_WAIT_MS,
+  resetSummary,
   soonestExpiries,
   type ProviderId,
   type ProviderView,
@@ -104,19 +105,38 @@ function parseSnapshot(value: unknown): UsageSnapshot | null {
   const expiries = Array.isArray(value.resetExpiries)
     ? value.resetExpiries.map(parseExpiry)
     : [parseExpiry({ at: value.creditsExpireAt, count: Math.max(1, count(value.resets)) })];
+  const resets = count(value.resets);
+  const legacy = validLabel(value.credits);
+  // A version that wrote the reset count into `credits` wrote no `creditsBalance`. Where it also
+  // stored the count, its wording of the resets is taken out, so the count is kept for the next
+  // write and named once; without a count, the text is kept as it was shown.
+  const credits =
+    "creditsBalance" in value
+      ? validLabel(value.creditsBalance)
+      : resets > 0
+        ? withoutResets(legacy)
+        : legacy;
   return windows.length === 0
     ? null
     : {
         windows,
         plan: validLabel(value.plan),
         blocked: validLabel(value.blocked),
-        credits: validLabel(value.credits),
+        credits,
         resetExpiries: soonestExpiries(expiries.filter((expiry) => expiry !== null)),
-        resets: count(value.resets),
+        resets,
         fetchedAt: new Date(fetchedAt),
         source,
         account: validLabel(value.account),
       };
+}
+
+/** Removes the resets as `resetSummary` words them from text an earlier version stored. */
+function withoutResets(text: string | null): string | null {
+  const kept = (text ?? "")
+    .split(" · ")
+    .filter((part) => !/^\d+ (reset credit|limit reset)s?$/.test(part));
+  return kept.join(" · ") || null;
 }
 
 function parseExpiry(value: unknown): ResetExpiry | null {
@@ -173,7 +193,12 @@ function serialize(entry: SharedEntry): Record<string, unknown> {
       })),
       plan: snapshot.plan,
       blocked: snapshot.blocked,
-      credits: snapshot.credits,
+      creditsBalance: snapshot.credits,
+      // Older versions show this text as it stands, so it still names the resets.
+      credits:
+        [snapshot.credits, resetSummary(snapshot.source, snapshot.resets ?? 0)]
+          .filter((part) => part !== null)
+          .join(" · ") || null,
       resetExpiries: (snapshot.resetExpiries ?? []).map(({ at, count: resets }) => ({
         at: at.getTime(),
         count: resets,

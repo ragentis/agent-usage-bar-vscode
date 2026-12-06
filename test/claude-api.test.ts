@@ -215,7 +215,8 @@ test("counts usable limit resets and dates each one, soonest first", () => {
     null,
     fetchedAt,
   );
-  expect(snapshot?.credits).toBe("3 limit resets");
+  // The tooltip writes the count as it draws, so a reset that lapses leaves it.
+  expect(snapshot?.credits).toBeNull();
   expect(snapshot?.resets).toBe(3);
   expect(
     snapshot?.resetExpiries?.map(({ at, count }) => ({ at: at.toISOString(), count })),
@@ -270,7 +271,7 @@ test("an ineligible or missing block shows no resets, and the rest of the readin
   expect(parseLimitResets(null, fetchedAt)).toEqual({ count: 0, expiries: [] });
 });
 
-test("limit resets sit beside extra usage in one summary", () => {
+test("limit resets are counted apart from extra usage", () => {
   const snapshot = parseClaudeUsageResponse(
     {
       ...response,
@@ -280,7 +281,8 @@ test("limit resets sit beside extra usage in one summary", () => {
     null,
     fetchedAt,
   );
-  expect(snapshot?.credits).toBe("48% of extra usage · 1 limit reset");
+  expect(snapshot?.credits).toBe("48% of extra usage");
+  expect(snapshot?.resets).toBe(1);
 });
 
 test("the CLI version is the pinned release unless an installed one is newer", () => {

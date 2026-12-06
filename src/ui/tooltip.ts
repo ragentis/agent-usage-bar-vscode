@@ -7,7 +7,13 @@ import {
   type DailyTotals,
   type HistoryStrip,
 } from "../history/history";
-import type { ResetExpiry, SnapshotSource, UsageSnapshot, WindowKind } from "../usage";
+import {
+  resetSummary,
+  type ResetExpiry,
+  type SnapshotSource,
+  type UsageSnapshot,
+  type WindowKind,
+} from "../usage";
 import {
   formatMoment,
   formatPercent,
@@ -282,10 +288,14 @@ function unlapsed(snapshot: UsageSnapshot, now: Date): ResetExpiry[] {
   return (snapshot.resetExpiries ?? []).filter(({ at }) => at.getTime() > now.getTime());
 }
 
-/** How many resets the reading counted have not lapsed since, dated or not. */
+/**
+ * How many resets the reading counted have not lapsed since, dated or not. The provider's count is
+ * the most there can be, even where it lists more dates than that.
+ */
 function remaining(snapshot: UsageSnapshot, now: Date): number {
   const listed = total(snapshot.resetExpiries ?? []);
-  return Math.max(snapshot.resets ?? listed, listed) - (listed - total(unlapsed(snapshot, now)));
+  const lapsed = listed - total(unlapsed(snapshot, now));
+  return Math.max(0, (snapshot.resets ?? listed) - lapsed);
 }
 
 /** Whether any reset the reading counted is still there to spend now. */
@@ -589,19 +599,25 @@ export function buildTooltip(
   if (activity) {
     blocks.push(AIR, activity);
   }
-  if (snapshot.credits) {
+  // Resets are counted now rather than as read, so one that lapsed since leaves the count.
+  const unspent = (snapshot.resets ?? 0) > 0 ? remaining(snapshot, now) : 0;
+  const credits = [snapshot.credits, resetSummary(snapshot.source, unspent)]
+    .filter((part) => part !== null)
+    .join(" · ");
+  if (credits) {
     const groups = expiryGroups(unlapsed(snapshot, now), configuration.locale);
     const [only] = groups;
     // One date fits beside the count, which it names when some resets lapse at another time or
     // none; several dates get a line each.
+    const counted = unspent > 0 && only?.count !== unspent;
     const inline =
       groups.length === 1 && only
-        ? ` · ${only.count === (snapshot.resets ?? only.count) ? "" : `${only.count} `}${expires(only.count)} ${only.date}`
+        ? ` · ${counted ? `${only.count} ` : ""}${expires(only.count)} ${only.date}`
         : "";
     blocks.push(
       GAP,
       lines(
-        `<b>Credits</b> ${dim(`· ${wrapped(`${snapshot.credits}${inline}`, 10)}`)}`,
+        `<b>Credits</b> ${dim(`· ${wrapped(`${credits}${inline}`, 10)}`)}`,
         ...(groups.length > 1 ? expiryLines(groups, remaining(snapshot, now)) : []),
       ),
     );
