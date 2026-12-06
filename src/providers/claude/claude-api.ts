@@ -1,8 +1,10 @@
 import {
   cappedRetryAt,
+  soonestExpiries,
   sortWindows,
   unavailable,
   type ProviderResult,
+  type ResetExpiry,
   type UsageSnapshot,
   type UsageWindow,
   type WindowKind,
@@ -118,11 +120,11 @@ function extraUsageSummary(value: Record<string, unknown>): string | null {
 export function parseLimitResets(
   value: unknown,
   now: Date,
-): { count: number; expiresAt: Date | null } {
+): { count: number; expiries: ResetExpiry[] } {
   const block = isRecord(value) && value.eligible === true ? value : null;
   const grants = block && Array.isArray(block.grants) ? block.grants : [];
   let count = 0;
-  let expiresAt: Date | null = null;
+  const expiries: ResetExpiry[] = [];
   for (const grant of grants) {
     if (!isRecord(grant) || grant.paused === true) {
       continue;
@@ -136,24 +138,25 @@ export function parseLimitResets(
       continue;
     }
     count += left;
-    if (endsAt && (!expiresAt || endsAt.getTime() < expiresAt.getTime())) {
-      expiresAt = endsAt;
+    if (endsAt) {
+      // Every reset in a grant lapses with it.
+      expiries.push({ at: endsAt, count: left });
     }
   }
-  return { count, expiresAt };
+  return { count, expiries: soonestExpiries(expiries) };
 }
 
 function credits(
   value: Record<string, unknown>,
   now: Date,
-): { summary: string | null; expiresAt: Date | null; resets: number } {
+): { summary: string | null; expiries: ResetExpiry[]; resets: number } {
   const resets = parseLimitResets(value.cedar_ember, now);
   const available =
     resets.count > 0 ? `${resets.count} limit reset${resets.count === 1 ? "" : "s"}` : null;
   return {
     summary:
       [extraUsageSummary(value), available].filter((part) => part !== null).join(" · ") || null,
-    expiresAt: available ? resets.expiresAt : null,
+    expiries: available ? resets.expiries : [],
     resets: resets.count,
   };
 }
@@ -170,13 +173,13 @@ export function parseClaudeUsageResponse(
   if (windows.length === 0) {
     return null;
   }
-  const { summary, expiresAt, resets } = credits(value, fetchedAt);
+  const { summary, expiries, resets } = credits(value, fetchedAt);
   return {
     windows,
     plan,
     blocked: blockedReason(value),
     credits: summary,
-    creditsExpireAt: expiresAt,
+    resetExpiries: expiries,
     resets,
     fetchedAt,
     source: "claude-account-api",

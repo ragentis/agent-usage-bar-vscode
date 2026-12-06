@@ -1,4 +1,11 @@
-import { classifyWindow, sortWindows, type UsageSnapshot, type UsageWindow } from "../../usage";
+import {
+  classifyWindow,
+  soonestExpiries,
+  sortWindows,
+  type ResetExpiry,
+  type UsageSnapshot,
+  type UsageWindow,
+} from "../../usage";
 import {
   isRecord,
   validDate,
@@ -52,33 +59,34 @@ function parseWindow(value: unknown, fallback: "session" | "weekly"): UsageWindo
   };
 }
 
-/** Only an available credit can still be spent, so a spent or lapsed grant must not set the date. */
-function nearestExpiry(resetCredits: Record<string, unknown>, now: Date): Date | null {
+/** Only an available credit can still be spent, so a spent or lapsed one must not add a date. */
+function expiries(resetCredits: Record<string, unknown>, now: Date): ResetExpiry[] {
   if (!Array.isArray(resetCredits.credits)) {
-    return null;
+    return [];
   }
-  const expiries = resetCredits.credits
-    .map((credit: unknown) =>
-      isRecord(credit) && credit.status === "available" ? validDate(credit.expiresAt) : null,
-    )
-    .filter((expiry) => expiry !== null)
-    .map((expiry) => expiry.getTime())
-    .filter((expiry) => expiry > now.getTime());
-  return expiries.length === 0 ? null : new Date(Math.min(...expiries));
+  return soonestExpiries(
+    resetCredits.credits
+      .map((credit: unknown) =>
+        isRecord(credit) && credit.status === "available" ? validDate(credit.expiresAt) : null,
+      )
+      .filter((expiry) => expiry !== null)
+      .filter((expiry) => expiry.getTime() > now.getTime())
+      .map((at) => ({ at, count: 1 })),
+  );
 }
 
 function parseCredits(
   rateLimits: Record<string, unknown>,
   value: unknown,
   now: Date,
-): { summary: string | null; expiresAt: Date | null; resets: number } {
+): { summary: string | null; expiries: ResetExpiry[]; resets: number } {
   const balance = creditBalance(rateLimits.credits);
   const resetCredits = isRecord(value) ? value : null;
   const count = typeof resetCredits?.availableCount === "number" ? resetCredits.availableCount : 0;
   const available = count > 0 ? `${count} reset credit${count === 1 ? "" : "s"}` : null;
   return {
     summary: [balance, available].filter((part) => part !== null).join(" · ") || null,
-    expiresAt: resetCredits && available ? nearestExpiry(resetCredits, now) : null,
+    expiries: resetCredits && available ? expiries(resetCredits, now) : [],
     resets: available ? count : 0,
   };
 }
@@ -103,7 +111,7 @@ export function parseRateLimitsResponse(value: unknown, fetchedAt: Date): UsageS
     plan: validLabel(rateLimits.planType),
     blocked: blockedReason(rateLimits, windows),
     credits: credits.summary,
-    creditsExpireAt: credits.expiresAt,
+    resetExpiries: credits.expiries,
     resets: credits.resets,
     fetchedAt,
     source: "codex-app-server",

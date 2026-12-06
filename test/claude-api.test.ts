@@ -200,7 +200,7 @@ function grant(overrides: Record<string, unknown> = {}): Record<string, unknown>
   };
 }
 
-test("counts usable limit resets and dates the soonest to lapse", () => {
+test("counts usable limit resets and dates each one, soonest first", () => {
   const snapshot = parseClaudeUsageResponse(
     {
       ...response,
@@ -217,7 +217,24 @@ test("counts usable limit resets and dates the soonest to lapse", () => {
   );
   expect(snapshot?.credits).toBe("3 limit resets");
   expect(snapshot?.resets).toBe(3);
-  expect(snapshot?.creditsExpireAt?.toISOString()).toBe("2026-08-22T16:00:00.000Z");
+  expect(
+    snapshot?.resetExpiries?.map(({ at, count }) => ({ at: at.toISOString(), count })),
+  ).toEqual([
+    { at: "2026-08-22T16:00:00.000Z", count: 2 },
+    { at: "2026-09-01T00:00:00.000Z", count: 1 },
+  ]);
+});
+
+test("a grant holding any number of resets is one time with its whole count", () => {
+  const { count, expiries } = parseLimitResets(
+    {
+      eligible: true,
+      grants: [grant({ resets_left: 1_000_000, ends_at: "2026-09-01T00:00:00Z" })],
+    },
+    fetchedAt,
+  );
+  expect(count).toBe(1_000_000);
+  expect(expiries).toEqual([{ at: new Date("2026-09-01T00:00:00Z"), count: 1_000_000 }]);
 });
 
 test("a reset that cannot be used is not counted", () => {
@@ -235,7 +252,7 @@ test("a reset that cannot be used is not counted", () => {
       },
       fetchedAt,
     ),
-  ).toEqual({ count: 0, expiresAt: null });
+  ).toEqual({ count: 0, expiries: [] });
 });
 
 test("an ineligible or missing block shows no resets, and the rest of the reading stands", () => {
@@ -248,9 +265,9 @@ test("an ineligible or missing block shows no resets, and the rest of the readin
     fetchedAt,
   );
   expect(ineligible?.credits).toBeNull();
-  expect(ineligible?.creditsExpireAt).toBeNull();
+  expect(ineligible?.resetExpiries).toEqual([]);
   expect(ineligible?.windows).toHaveLength(3);
-  expect(parseLimitResets(null, fetchedAt)).toEqual({ count: 0, expiresAt: null });
+  expect(parseLimitResets(null, fetchedAt)).toEqual({ count: 0, expiries: [] });
 });
 
 test("limit resets sit beside extra usage in one summary", () => {

@@ -31,7 +31,10 @@ const snapshot: UsageSnapshot = {
   plan: "plus",
   blocked: null,
   credits: "3 reset credits",
-  creditsExpireAt: new Date("2026-08-12T17:31:56Z"),
+  resetExpiries: [
+    { at: new Date("2026-08-12T17:31:56Z"), count: 2 },
+    { at: new Date("2026-09-01T00:00:00Z"), count: 1 },
+  ],
   resets: 3,
   fetchedAt: new Date("2026-08-01T10:00:00Z"),
   source: "claude-account-api",
@@ -83,7 +86,7 @@ test("an Antigravity reading keeps its source and its group names across storage
       },
     ],
     credits: null,
-    creditsExpireAt: null,
+    resetExpiries: [],
     source: "antigravity-hub",
   };
   const shared = new SharedUsageState(memento());
@@ -308,7 +311,7 @@ test("a v1 entry written by another window reads back as the reading it names", 
         plan: "pro",
         blocked: null,
         credits: "3 reset credits",
-        creditsExpireAt: null,
+        resetExpiries: [],
         // An entry written before resets were counted offers none to spend until the next reading.
         resets: 0,
         fetchedAt: new Date(1_754_000_000_500),
@@ -318,6 +321,47 @@ test("a v1 entry written by another window reads back as the reading it names", 
       },
     },
   });
+});
+
+test("an entry from a version that kept only the soonest expiry reads back with that one time", () => {
+  const entry = (stored: Record<string, unknown>) =>
+    new SharedUsageState(
+      memento({
+        "sharedUsage.v1.claude": {
+          readAt: 1_754_000_000_000,
+          snapshot: {
+            windows: [{ kind: "session", usedPercent: 10, resetsAt: null }],
+            fetchedAt: 1_754_000_000_500,
+            source: "claude-account-api",
+            ...stored,
+          },
+        },
+      }),
+    ).read("claude")?.view.snapshot?.resetExpiries;
+
+  // It did not say how many lapse then, so the date is taken to cover them all, as it was shown.
+  expect(entry({ creditsExpireAt: 1_754_600_000_000 })).toEqual([
+    { at: new Date(1_754_600_000_000), count: 1 },
+  ]);
+  expect(entry({ creditsExpireAt: 1_754_600_000_000, resets: 2 })).toEqual([
+    { at: new Date(1_754_600_000_000), count: 2 },
+  ]);
+  expect(entry({ creditsExpireAt: null })).toEqual([]);
+  // The list wins where both are stored, and an entry without a time or a count is dropped from it.
+  expect(
+    entry({
+      resetExpiries: [
+        { at: 1_754_700_000_000, count: 2 },
+        { at: "soon", count: 1 },
+        { at: 1_754_650_000_000, count: 0 },
+        { at: 1_754_600_000_000, count: 1 },
+      ],
+      creditsExpireAt: 1,
+    }),
+  ).toEqual([
+    { at: new Date(1_754_600_000_000), count: 1 },
+    { at: new Date(1_754_700_000_000), count: 2 },
+  ]);
 });
 
 test("what this window publishes is the shape v1 names", async () => {
@@ -352,7 +396,7 @@ test("what this window publishes is the shape v1 names", async () => {
         plan: "pro",
         blocked: null,
         credits: "1 reset credit",
-        creditsExpireAt: new Date(1_754_600_000_000),
+        resetExpiries: [{ at: new Date(1_754_600_000_000), count: 1 }],
         fetchedAt: new Date(1_754_000_000_500),
         source: "claude-account-api",
       },
@@ -385,6 +429,8 @@ test("what this window publishes is the shape v1 names", async () => {
       plan: "pro",
       blocked: null,
       credits: "1 reset credit",
+      resetExpiries: [{ at: 1_754_600_000_000, count: 1 }],
+      // Older versions read only the soonest, from the field they know.
       creditsExpireAt: 1_754_600_000_000,
       fetchedAt: 1_754_000_000_500,
       source: "claude-account-api",

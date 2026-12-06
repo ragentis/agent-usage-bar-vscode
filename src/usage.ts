@@ -37,14 +37,40 @@ export interface UsageSnapshot {
   /** Reason the account is stopped regardless of percentage, or null when it is running. */
   blocked: string | null;
   credits: string | null;
-  /** Expiry of the soonest credit that can still be spent; the summary carries how many there are. */
-  creditsExpireAt?: Date | null;
+  /**
+   * When the resets that can still be spent lapse, soonest first, with how many lapse at each time,
+   * for at most `MAX_RESET_EXPIRIES` times. A reset that never lapses is in none.
+   */
+  resetExpiries?: ResetExpiry[];
   /** How many limit resets the account can still spend; the tooltip offers to spend one. */
   resets?: number;
   fetchedAt: Date;
   source: SnapshotSource;
   /** The account the reading belongs to, where the provider names it; a log is matched against it. */
   account?: string | null;
+}
+
+export interface ResetExpiry {
+  at: Date;
+  count: number;
+}
+
+export const MAX_RESET_EXPIRIES = 10;
+
+/**
+ * Merges resets that lapse at the same time, soonest first, and keeps no more times than the
+ * tooltip can use, since a provider can state any number. Counts are kept whole, so a cut list
+ * never undercounts the times it keeps.
+ */
+export function soonestExpiries(expiries: ResetExpiry[]): ResetExpiry[] {
+  const counts = new Map<number, number>();
+  for (const { at, count } of expiries) {
+    counts.set(at.getTime(), (counts.get(at.getTime()) ?? 0) + count);
+  }
+  return [...counts]
+    .toSorted(([left], [right]) => left - right)
+    .slice(0, MAX_RESET_EXPIRIES)
+    .map(([at, count]) => ({ at: new Date(at), count }));
 }
 
 /** A new snapshot or the reason it is unavailable. Failures retain the last good snapshot. */
