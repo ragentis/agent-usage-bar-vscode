@@ -32,8 +32,10 @@ const snapshot: UsageSnapshot = {
   blocked: null,
   credits: "3 reset credits",
   creditsExpireAt: new Date("2026-08-12T17:31:56Z"),
+  resets: 3,
   fetchedAt: new Date("2026-08-01T10:00:00Z"),
   source: "claude-account-api",
+  account: null,
 };
 
 test("a published reading survives the round trip through storage", async () => {
@@ -48,6 +50,17 @@ test("a published reading survives the round trip through storage", async () => 
   expect(entry?.owner).toBe("abc");
   expect(entry?.view.snapshot).toEqual(snapshot);
   expect(entry?.view.snapshot?.fetchedAt).toBeInstanceOf(Date);
+});
+
+test("the account a reading names survives storage, for a later window's log fallback", async () => {
+  const shared = new SharedUsageState(memento());
+  const account = "00000000-0000-4000-8000-000000000001";
+  await shared.publish("codex", {
+    owner: "abc",
+    view: { snapshot: { ...snapshot, source: "codex-app-server", account }, message: null },
+    retryAt: null,
+  });
+  expect(shared.read("codex")?.view.snapshot?.account).toBe(account);
 });
 
 test("an Antigravity reading keeps its source and its group names across storage", async () => {
@@ -296,8 +309,12 @@ test("a v1 entry written by another window reads back as the reading it names", 
         blocked: null,
         credits: "3 reset credits",
         creditsExpireAt: null,
+        // An entry written before resets were counted offers none to spend until the next reading.
+        resets: 0,
         fetchedAt: new Date(1_754_000_000_500),
         source: "claude-account-api",
+        // An entry written before readings named their account reads back without one.
+        account: null,
       },
     },
   });
@@ -374,3 +391,16 @@ test("what this window publishes is the shape v1 names", async () => {
     },
   });
 });
+
+test.each(["claude-status-line", "claude-usage-cache"] as const)(
+  "a %s reading is each window's own and is never taken from storage",
+  async (source) => {
+    const shared = new SharedUsageState(memento());
+    await shared.publish("claude", {
+      owner: "abc",
+      view: { snapshot: { ...snapshot, source }, message: "Rate limited by the usage service." },
+      retryAt: null,
+    });
+    expect(shared.read("claude")?.view.snapshot).toBeNull();
+  },
+);
