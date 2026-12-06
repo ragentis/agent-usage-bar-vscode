@@ -32,6 +32,7 @@ const snapshot: UsageSnapshot = {
   blocked: null,
   credits: "3 reset credits",
   creditsExpireAt: new Date("2026-08-12T17:31:56Z"),
+  resets: 3,
   fetchedAt: new Date("2026-08-01T10:00:00Z"),
   source: "claude-account-api",
   account: null,
@@ -308,6 +309,8 @@ test("a v1 entry written by another window reads back as the reading it names", 
         blocked: null,
         credits: "3 reset credits",
         creditsExpireAt: null,
+        // An entry written before resets were counted offers none to spend until the next reading.
+        resets: 0,
         fetchedAt: new Date(1_754_000_000_500),
         source: "claude-account-api",
         // An entry written before readings named their account reads back without one.

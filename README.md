@@ -28,7 +28,7 @@ One status bar item per provider, each with its own monochrome glyph:
 
 By default, the item turns yellow when usage reaches the warning threshold and red at the error threshold. Set `agentUsageBar.warnWhen` to `overPace` to show yellow only when the warning threshold is reached ahead of schedule—for example, 80% used before 80% of the window has passed. The red threshold always applies. Colors use the percentage **used**, regardless of the selected display mode. The item also turns red when a provider reports that the account is stopped by a spend limit or hard rate limit, even when the percentage is low; the tooltip states the reason.
 
-Hover to see the plan name, a themed progress bar for each window, exact reset times, pace, any credit balance, Codex reset credits and Claude limit resets with the date the soonest one expires, and the last refresh error. The bars use the same warning and error thresholds as the status item. The tooltip also links to refresh and settings. Click any status item to toggle a provider, refresh usage, or open settings.
+Hover to see the plan name, a themed progress bar for each window, exact reset times, pace, any credit balance, Codex reset credits and Claude limit resets with the date the soonest one expires, and the last refresh error. The bars use the same warning and error thresholds as the status item. The tooltip also links to refresh and settings, and while Codex holds a reset credit, to **Reset limits**, which spends one after you confirm (see [Spending a Codex reset credit](#spending-a-codex-reset-credit)). Click any status item to toggle a provider, refresh usage, or open settings.
 
 ## Pace
 
@@ -180,6 +180,18 @@ Account usage cannot be calculated reliably from activity on one machine, so the
 ### Codex
 
 The extension starts `codex app-server` and requests usage over JSON-RPC through stdin and stdout. Codex manages and refreshes its own credentials, so this extension never reads or handles a Codex token. `~/.codex/auth.json` remains outside the boundary, and `npm run audit:bundle` fails if that path appears in the shipped bundle. If the CLI cannot be found or is signed out, the status item reports that state, beneath the limits Codex last recorded on this machine when there are any.
+
+#### Spending a Codex reset credit
+
+**Reset limits** in the Codex tooltip, or **Agent Usage Bar: Reset Codex limits** from the Command Palette, spends one of the account's reset credits. It is the one request the extension makes that changes anything on an account, and it is only ever made when you ask:
+
+1. The command starts a `codex app-server` of its own, which reads the sign-in as it is now, and asks it for the account's usage, so the question shows your limits and credits as they stand. With no credit left, it says so and asks nothing. The process is stopped when the command ends.
+2. A dialog shows each limit's percentage and how many credits you hold, and spends nothing unless you choose **Spend 1 Credit**.
+3. The app server first confirms it is still signed in to the account the dialog showed, and spends nothing if it is not, or if Codex does not name the account. It is then asked once, through `account/rateLimitResetCredit/consume`, under a new key. Codex picks the credit. A failed or unanswered request is not repeated: a second try needs a second confirmation.
+4. The extension says what Codex answered (the limits were reset, nothing could be reset so no credit was spent, or no credit was left).
+5. However the command ends, the usage is read again, and that read starts after Codex has answered, so the item never shows the figures from before the reset as current.
+
+The request goes through `codex app-server` like every reading, so Codex keeps handling its own credentials. Claude limit resets are not spent this way; see [Claude Code](#claude-code).
 
 #### When Codex cannot be read
 

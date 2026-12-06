@@ -164,6 +164,11 @@
         "command": "agentUsageBar.openSettings",
         "title": "Open settings",
         "category": "Agent Usage Bar"
+      },
+      {
+        "command": "agentUsageBar.codex.resetLimits",
+        "title": "Reset Codex limits",
+        "category": "Agent Usage Bar"
       }
     ],
     "configuration": {

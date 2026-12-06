@@ -375,6 +375,27 @@ test("a read answered by this window closing is never published as the account's
   expect(closing.counts.disposed).toBe(1);
 });
 
+test("a fresh refresh asks again after a read already under way, rather than taking its answer", async () => {
+  const { shared, window: openWindow } = profile();
+  const window = openWindow();
+  const earlier = deferred();
+  window.answers(() => earlier.promise);
+  const polling = window.bar.refresh({ force: true });
+  await flush();
+
+  window.answers(() => Promise.resolve(ok(0)));
+  const fresh = window.bar.refresh({ force: true, fresh: true });
+  await flush();
+  expect(window.counts.read).toBe(1);
+
+  earlier.settle(ok(70));
+  await Promise.all([polling, fresh]);
+  expect(window.counts.read).toBe(2);
+  expect(window.last()?.snapshot?.windows[0]?.usedPercent).toBe(0);
+  // The fresh claim follows the earlier publication, so the later reading is the one other windows get.
+  expect(shared.read("claude")?.view.snapshot?.windows[0]?.usedPercent).toBe(0);
+});
+
 test("a read that fell over hands the lease straight back", async () => {
   const { coordinator, window } = profile();
   const failing = window();

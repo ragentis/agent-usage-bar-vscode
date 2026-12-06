@@ -54,6 +54,7 @@ test("orders both windows when the plan carries a session bucket too", () => {
 
 test("reports available reset credits and a usable balance", () => {
   expect(parseRateLimitsResponse(response, fetchedAt)?.credits).toBe("1 reset credit");
+  expect(parseRateLimitsResponse(response, fetchedAt)?.resets).toBe(1);
   expect(
     parseRateLimitsResponse(
       {
@@ -66,6 +67,7 @@ test("reports available reset credits and a usable balance", () => {
   expect(
     parseRateLimitsResponse({ rateLimits: response.rateLimits }, fetchedAt)?.credits,
   ).toBeNull();
+  expect(parseRateLimitsResponse({ rateLimits: response.rateLimits }, fetchedAt)?.resets).toBe(0);
 });
 
 test("dates the soonest reset credit that can still be spent", () => {

@@ -87,6 +87,8 @@ interface ProviderState {
   view: ProviderView | null;
   hold: Hold | null;
   inFlight: Promise<ProviderResult> | null;
+  /** The local read under way, until its result is published or its lease handed back. */
+  settling: Promise<void> | null;
   /** Last local read; used only for process idling, not refresh coordination. */
   usedAt: number | null;
   adoptedAt: number;
@@ -120,6 +122,7 @@ export class UsageBar {
         view: null,
         hold: null,
         inFlight: null,
+        settling: null,
         usedAt: null,
         adoptedAt: 0,
         history: null,
@@ -157,7 +160,11 @@ export class UsageBar {
   }
 
   async refresh(
-    options: { only?: ProviderId; showLoading?: boolean; force?: boolean } = {},
+    /**
+     * `fresh` starts a read after any local read already under way has published, rather than
+     * taking its answer, so a result from before a change on the account cannot follow it.
+     */
+    options: { only?: ProviderId; showLoading?: boolean; force?: boolean; fresh?: boolean } = {},
   ): Promise<void> {
     if (this.disposed) {
       return;
@@ -173,7 +180,9 @@ export class UsageBar {
       }
     }
     await Promise.all(
-      targets.map((provider) => this.refreshProvider(provider, options.force ?? false)),
+      targets.map((provider) =>
+        this.refreshProvider(provider, options.force ?? false, options.fresh ?? false),
+      ),
     );
   }
 
@@ -219,7 +228,11 @@ export class UsageBar {
     return providerEnabled(this.configuration, provider.id);
   }
 
-  private async refreshProvider(provider: Provider, force: boolean): Promise<void> {
+  private async refreshProvider(provider: Provider, force: boolean, fresh = false): Promise<void> {
+    if (fresh) {
+      // A claim taken first would make that earlier publication look newer than this read.
+      await provider.state.settling?.catch(() => undefined);
+    }
     if (!this.enabled(provider)) {
       this.forget(provider);
       return;
@@ -238,11 +251,17 @@ export class UsageBar {
       return;
     }
     provider.state.usedAt = Date.now();
-    try {
-      await this.read(provider);
-    } catch {
+    const settling = this.read(provider).catch(async () => {
       // Release the lease so other windows need not wait after a local read throws.
       await this.reads.abandon(provider.id);
+    });
+    provider.state.settling = settling;
+    try {
+      await settling;
+    } finally {
+      if (provider.state.settling === settling) {
+        provider.state.settling = null;
+      }
     }
   }
 

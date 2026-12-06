@@ -34,6 +34,7 @@ import { CodexAppServer, INSTALL_REMEDY, launchCodex } from "./providers/codex/c
 import { scanCodexHistory } from "./providers/codex/codex-history";
 import { readCodexSessionLog } from "./providers/codex/codex-session-log";
 import { codexDirectory, codexSessionsPath } from "./providers/codex/codex";
+import { resetCodexLimits } from "./ui/codex-reset";
 import { openSettings, showMenu } from "./ui/menu";
 import {
   createStatusBarItem,
@@ -219,6 +220,24 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("agentUsageBar.openSettings", () =>
       openSettings(context.extension.id),
     ),
+    vscode.commands.registerCommand("agentUsageBar.codex.resetLimits", async () => {
+      // A process of its own starts with the sign-in as it is now, where the polling one keeps the
+      // one it started with, and its lifetime is the command's, not the idle timer's.
+      const server = new CodexAppServer(
+        () => {},
+        () => launchCodex(codexExtensionDirectory()),
+        codexRemedy(),
+      );
+      try {
+        await resetCodexLimits(
+          () => server.readUsage(),
+          (account) => server.consumeResetCredit(account),
+          () => usageBar.refresh({ only: "codex", force: true, fresh: true }),
+        );
+      } finally {
+        server.dispose();
+      }
+    }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (affectsSettings(event)) {
         usageBar.handleConfigurationChange();

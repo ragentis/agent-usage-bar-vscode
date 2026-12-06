@@ -516,13 +516,37 @@ test("every element and every attribute the tooltip writes survives the renderer
   }
 });
 
-test("the only links on the tooltip are its own two commands", () => {
-  const links = [
-    ...tooltip({ blocked: "stopped", credits: "none" }, "failed").matchAll(/href="([^"]+)"/g),
-  ].map(([, target]) => target);
+function links(text: string): string[] {
+  return [...text.matchAll(/href="([^"]+)"/g)].map(([, target]) => target ?? "");
+}
 
-  expect(links).toEqual(TOOLTIP_COMMANDS.map((command) => `command:${command}`));
-  expect(TOOLTIP_COMMANDS).toEqual(["agentUsageBar.refresh", "agentUsageBar.openSettings"]);
+test("the only links on the tooltip are its own commands", () => {
+  const codex = { source: "codex-app-server", credits: "2 reset credits", resets: 2 } as const;
+
+  expect(links(tooltip({ blocked: "stopped", credits: "none" }, "failed"))).toEqual(
+    TOOLTIP_COMMANDS.slice(0, 2).map((command) => `command:${command}`),
+  );
+  expect(links(tooltip(codex, "failed"))).toEqual(
+    TOOLTIP_COMMANDS.map((command) => `command:${command}`),
+  );
+  expect(TOOLTIP_COMMANDS).toEqual([
+    "agentUsageBar.refresh",
+    "agentUsageBar.openSettings",
+    "agentUsageBar.codex.resetLimits",
+  ]);
+});
+
+test("a Codex reading offers to spend a reset credit only while it holds one", () => {
+  const reset = "command:agentUsageBar.codex.resetLimits";
+  const codex = { source: "codex-app-server", credits: "1 reset credit", resets: 1 } as const;
+
+  expect(links(tooltip(codex))).toContain(reset);
+  expect(links(tooltip({ ...codex, credits: null, resets: 0 }))).not.toContain(reset);
+  // A reading without the count, such as one from an older version, offers nothing to spend.
+  expect(links(tooltip({ ...codex, resets: undefined }))).not.toContain(reset);
+  // Codex's own log holds no credits, and Claude's resets are not Codex's to spend.
+  expect(links(tooltip({ ...codex, source: "codex-session-log" }))).not.toContain(reset);
+  expect(links(tooltip({ ...codex, source: "claude-account-api" }))).not.toContain(reset);
 });
 
 test("nothing a provider says can arrive as markup, as an icon, or as a command", () => {

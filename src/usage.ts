@@ -39,6 +39,8 @@ export interface UsageSnapshot {
   credits: string | null;
   /** Expiry of the soonest credit that can still be spent; the summary carries how many there are. */
   creditsExpireAt?: Date | null;
+  /** How many limit resets the account can still spend; the tooltip offers to spend one. */
+  resets?: number;
   fetchedAt: Date;
   source: SnapshotSource;
   /** The account the reading belongs to, where the provider names it; a log is matched against it. */

@@ -45,7 +45,11 @@ function timeWord(source: SnapshotSource): string {
 }
 
 /** The only command links trusted tooltip Markdown may contain. */
-export const TOOLTIP_COMMANDS = ["agentUsageBar.refresh", "agentUsageBar.openSettings"] as const;
+export const TOOLTIP_COMMANDS = [
+  "agentUsageBar.refresh",
+  "agentUsageBar.openSettings",
+  "agentUsageBar.codex.resetLimits",
+] as const;
 
 // Chart colors are intended for filled shapes; outline colors may be muted by themes.
 const COLOR = {
@@ -463,12 +467,18 @@ function cut(text: string): string {
   return `${space > 0 ? kept.slice(0, space) : kept}…`;
 }
 
-function actionsBlock(): string {
+/** A reading that holds a reset the extension can spend adds the link that spends it. */
+function actionsBlock(snapshot: UsageSnapshot | null = null): string {
   const link = (command: string, label: string): string =>
     `<a href="command:${command}">${label}</a>`;
-  return lines(
-    `${link(TOOLTIP_COMMANDS[0], "$(refresh) Refresh")}${INDENT}${dim("·")}${INDENT}${link(TOOLTIP_COMMANDS[1], "$(settings-gear) Settings")}`,
-  );
+  const links = [
+    link(TOOLTIP_COMMANDS[0], "$(refresh) Refresh"),
+    link(TOOLTIP_COMMANDS[1], "$(settings-gear) Settings"),
+  ];
+  if (snapshot?.source === "codex-app-server" && (snapshot.resets ?? 0) > 0) {
+    links.push(link(TOOLTIP_COMMANDS[2], "$(debug-restart) Reset limits"));
+  }
+  return lines(links.join(`${INDENT}${dim("·")}${INDENT}`));
 }
 
 function tooltip(...blocks: string[]): string {
@@ -533,7 +543,7 @@ export function buildTooltip(
     STEP,
     footerBlock(snapshot, age, failure, configuration.locale),
     PAD,
-    actionsBlock(),
+    actionsBlock(snapshot),
     EDGE,
   );
   return tooltip(...blocks);
