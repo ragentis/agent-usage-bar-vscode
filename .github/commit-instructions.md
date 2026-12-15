@@ -34,7 +34,10 @@ The scope is optional. Prefer one of these when it makes the affected area clear
 
 - `claude` — Claude credentials, API usage, and polling
 - `codex` — Codex app-server integration and usage data
-- `status-bar` — status items, tooltips, menus, and display lifecycle
+- `antigravity` — Antigravity hub, quota, and conversation reading
+- `status-bar` — status items, menus, and display lifecycle
+- `tooltip` — tooltip content and layout
+- `history` — daily activity totals, their scans, and the activity strip
 - `config` — extension settings and configuration handling
 - `watcher` — local activity detection and refresh triggers
 - `formatting` — usage values, time windows, and display formatting
