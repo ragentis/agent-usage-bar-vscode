@@ -15,3 +15,6 @@ dist/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Private notes that stay on this computer
+notes/
