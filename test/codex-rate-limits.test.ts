@@ -28,6 +28,14 @@ test("classifies by window duration rather than by primary or secondary position
   expect(snapshot).toMatchObject({ source: "codex-app-server", plan: "plus" });
 });
 
+test("keeps the account the reply names, which a session log must match", () => {
+  const account = "00000000-0000-4000-8000-000000000001";
+  expect(parseRateLimitsResponse({ ...response, accountId: account }, fetchedAt)?.account).toBe(
+    account,
+  );
+  expect(parseRateLimitsResponse(response, fetchedAt)?.account).toBeNull();
+});
+
 test("orders both windows when the plan carries a session bucket too", () => {
   const snapshot = parseRateLimitsResponse(
     {
@@ -46,6 +54,7 @@ test("orders both windows when the plan carries a session bucket too", () => {
 
 test("reports available reset credits and a usable balance", () => {
   expect(parseRateLimitsResponse(response, fetchedAt)?.credits).toBe("1 reset credit");
+  expect(parseRateLimitsResponse(response, fetchedAt)?.resets).toBe(1);
   expect(
     parseRateLimitsResponse(
       {
@@ -58,6 +67,7 @@ test("reports available reset credits and a usable balance", () => {
   expect(
     parseRateLimitsResponse({ rateLimits: response.rateLimits }, fetchedAt)?.credits,
   ).toBeNull();
+  expect(parseRateLimitsResponse({ rateLimits: response.rateLimits }, fetchedAt)?.resets).toBe(0);
 });
 
 test("dates the soonest reset credit that can still be spent", () => {

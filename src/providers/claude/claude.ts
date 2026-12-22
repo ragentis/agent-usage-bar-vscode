@@ -5,6 +5,11 @@ export function claudeDirectory(): string {
   return path.join(os.homedir(), ".claude");
 }
 
+/** Claude Code's own settings and state file, beside its directory rather than in it. */
+export function claudeStateFile(): string {
+  return path.join(os.homedir(), ".claude.json");
+}
+
 /**
  * Transcript writes signal local activity only; account percentages come from the API because local
  * token counts do not capture caching, thinking, or model mix.

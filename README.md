@@ -2,7 +2,7 @@
 
 See Claude Code, Codex, and Antigravity usage, reset times, and pace directly in the VS Code status bar.
 
-Usage is read at the account level, not inferred from local activity, so activity from other machines, terminals, and editors is included.
+Usage is read at the account level, not inferred from local activity, so activity from other machines, terminals, and editors is included. When a live read fails, the last account reading the agent itself left on this machine can stand in, marked with its age; see [When the usage service fails](#when-the-usage-service-fails) for Claude Code and [When Codex cannot be read](#when-codex-cannot-be-read).
 
 No configuration is required. All three providers are enabled by default, an item appears for each agent found on this machine, and readings refresh automatically. See [Which items appear](#which-items-appear).
 
@@ -19,7 +19,7 @@ One status bar item per provider, each with its own monochrome glyph:
 | `5h 42% (2h 15m)` | 42% of the 5-hour window used, which refills in 2h 15m. |
 | `5h 42% (2h 15m) · 7d 18% (4d 6h)` | Both windows, in `full` display mode. |
 | `7d Fable 86% (4d 6h)` | A weekly limit for one model. Plans that carry these get a bar per limit in the tooltip; the status bar names one only while it is the window driving the color. |
-| `5h Gemini 42% (2h 15m)` | An Antigravity window. Antigravity keeps a 5-hour and a weekly limit for each model group, so the status bar shows the most used group of each window and names it; the tooltip has a bar for every one. |
+| `5h Gemini 42% (2h 15m)` | An Antigravity window. Antigravity keeps a 5-hour and a weekly limit for each model group, so the status bar shows the most used group of each window and names it; the tooltip has a bar for every one. While every group of a window stands at the same percentage and resets at the same time, such as `0%` before any use, the window is shown once without a name. |
 | `5h Claude and GPT 34% (3h 2m) · 5h Gemini $(circle-slash) 1h 12m` | The Gemini group is spent and refills in 1h 12m. A spent group hands the item to the most used group that still has allowance and keeps only its reset time. If every group is spent, the one that refills first is shown as the percentage. |
 | `5h 58% left (2h 15m)` | The same reading with `percentageMode` set to `remaining`. |
 | `~5h 0%` | The window reset since this reading; `0%` is assumed, not read, and no color is raised on it. |
@@ -28,7 +28,7 @@ One status bar item per provider, each with its own monochrome glyph:
 
 By default, the item turns yellow when usage reaches the warning threshold and red at the error threshold. Set `agentUsageBar.warnWhen` to `overPace` to show yellow only when the warning threshold is reached ahead of schedule—for example, 80% used before 80% of the window has passed. The red threshold always applies. Colors use the percentage **used**, regardless of the selected display mode. The item also turns red when a provider reports that the account is stopped by a spend limit or hard rate limit, even when the percentage is low; the tooltip states the reason.
 
-Hover to see the plan name, a themed progress bar for each window, exact reset times, pace, any credit balance, Codex reset credits and Claude limit resets with the date the soonest one expires, and the last refresh error. The bars use the same warning and error thresholds as the status item. The tooltip also links to refresh and settings. Click any status item to toggle a provider, refresh usage, or open settings.
+Hover to see the plan name, a themed progress bar for each window, exact reset times, pace, any credit balance, Codex reset credits and Claude limit resets with the date the soonest one expires, and the last refresh error. The bars use the same warning and error thresholds as the status item. The tooltip also links to refresh and settings, and while Codex holds a reset credit, to **Reset limits**, which spends one after you confirm (see [Spending a Codex reset credit](#spending-a-codex-reset-credit)). While Claude holds a limit reset, it links to **Redeem on claude.ai**, the Settings > Usage page where you redeem it yourself. Click any status item to toggle a provider, refresh usage, or open settings.
 
 ## Pace
 
@@ -134,6 +134,9 @@ Run **Agent Usage Bar: Open settings**, or click any status bar item and pick **
 | `agentUsageBar.antigravity.label` | `""` | Text to show instead of the Antigravity mark. |
 | `agentUsageBar.locale` | `""` | Language tag for dates and times; empty follows VS Code. |
 | `agentUsageBar.refreshIntervalSeconds` | `300` | Background refresh interval, clamped to 30–3600. |
+| `agentUsageBar.claude.usageCacheFallback` | `true` | While the Claude usage service fails, show the reading Claude Code saved; see [When the usage service fails](#when-the-usage-service-fails). |
+| `agentUsageBar.claude.statusLineFile` | `""` | A file a Claude Code status line script writes the limits to; empty is off. |
+| `agentUsageBar.codex.sessionLogFallback` | `true` | While Codex cannot be read, show the limits it last recorded in its session logs; see [When Codex cannot be read](#when-codex-cannot-be-read). |
 
 In `compact` mode, the item normally shows the shortest window. If a longer window triggers a warning or error color, it is shown instead so the highlighted state has a visible cause. A warning suppressed by `overPace` does not make the item switch windows.
 
@@ -148,6 +151,7 @@ After a refresh failure, the last good reading remains visible instead of being 
 | The tooltip says | What it means |
 | --- | --- |
 | No Claude Code sign-in was found | Sign in to the Claude Code CLI or extension; the Claude desktop app keeps a store of its own. |
+| Claude Code's token cannot read usage | Claude Code is signed in only through `CLAUDE_CODE_OAUTH_TOKEN`. A token from `claude setup-token` can run Claude Code but not read usage, and Claude Code stores nothing for it. Run `/login` in Claude Code to add a stored sign-in, which the extension reads; the token keeps working. On macOS the keychain message is shown instead, because a declined keychain prompt looks the same. |
 | The Claude Code sign-in has expired | Run Claude Code; it renews its own token. This extension deliberately will not. |
 | Claude Code is no longer signed in | The service rejected the stored token. Sign in to Claude Code again. |
 | Rate limited, retrying at … | No action is required. Reading resumes at the displayed time. |
@@ -175,7 +179,29 @@ Account usage cannot be calculated reliably from activity on one machine, so the
 
 ### Codex
 
-The extension starts `codex app-server` and requests usage over JSON-RPC through stdin and stdout. Codex manages and refreshes its own credentials, so this extension never reads or handles a Codex token. `~/.codex/auth.json` remains outside the boundary, and `npm run audit:bundle` fails if that path appears in the shipped bundle. If the CLI cannot be found or is signed out, the status item reports that state instead of inferring usage from local files.
+The extension starts `codex app-server` and requests usage over JSON-RPC through stdin and stdout. Codex manages and refreshes its own credentials, so this extension never reads or handles a Codex token. `~/.codex/auth.json` remains outside the boundary, and `npm run audit:bundle` fails if that path appears in the shipped bundle. If the CLI cannot be found or is signed out, the status item reports that state, beneath the limits Codex last recorded on this machine when there are any.
+
+#### Spending a Codex reset credit
+
+**Reset limits** in the Codex tooltip, or **Agent Usage Bar: Reset Codex limits** from the Command Palette, spends one of the account's reset credits. It is the one request the extension makes that changes anything on an account, and it is only ever made when you ask:
+
+1. The command starts a `codex app-server` of its own, which reads the sign-in as it is now, and asks it for the account's usage, so the question shows your limits and credits as they stand. With no credit left, it says so and asks nothing. The process is stopped when the command ends.
+2. A dialog shows each limit's percentage and how many credits you hold, and spends nothing unless you choose **Spend 1 Credit**.
+3. The app server first confirms it is still signed in to the account the dialog showed, and spends nothing if it is not, or if Codex does not name the account. It is then asked once, through `account/rateLimitResetCredit/consume`, under a new key. Codex picks the credit. A failed or unanswered request is not repeated: a second try needs a second confirmation.
+4. The extension says what Codex answered (the limits were reset, nothing could be reset so no credit was spent, or no credit was left).
+5. However the command ends, the usage is read again, and that read starts after Codex has answered, so the item never shows the figures from before the reset as current.
+
+The request goes through `codex app-server` like every reading, so Codex keeps handling its own credentials. Claude limit resets are not spent this way; see [Claude Code](#claude-code).
+
+#### When Codex cannot be read
+
+If the Codex CLI cannot be started, is signed out, or does not answer, the item can show the limits Codex itself last recorded instead of keeping an old reading or showing nothing. Codex writes the account's 5-hour and weekly percentages into its session log beside every token count, as the service gave them to it. They are figures for your account, not an estimate from local activity, and reading them makes no request.
+
+- They are used only while the read from the app server fails, under the same rules as for Claude Code: a reading from the app server less than ten minutes old is never displaced, otherwise the later of the two is shown. The tooltip says _From Codex session logs_ with the time Codex recorded the figures, above the failure.
+- Only a log written for the account Codex last reported is used. Each session log starts by naming the account it was written for, and the app server names the account with every reading, so a log from another account on this machine is skipped. That id is kept with the last reading; until one reading has succeeded in this VS Code profile, no account is known and no log is used.
+- The logs are under `~/.codex/sessions`, and are opened only after a failed read: newest first, stopping as soon as an older log cannot hold a later record. From a log's first line only the account id is taken. From a later line that records limits, only its time and, for the main Codex limit, each window's `used_percent`, `window_minutes`, and `resets_at`. Nothing else is read out of a line, and nothing is kept but the reading shown.
+- Codex compresses a log with zstd once its session ends. Reading a compressed log needs Node.js 22.15 or later in VS Code (see **Help > About**); with an older one, only the log of a session still in progress is read.
+- The log format is not documented by OpenAI and can change with any Codex update. Set `agentUsageBar.codex.sessionLogFallback` to `false` in your user settings to stop the logs being used for the status item; it is a machine setting, so a workspace cannot turn it back on. Setting `agentUsageBar.showHistory` to `false` stops it too, because that setting keeps every transcript closed.
 
 ### Antigravity
 
@@ -210,7 +236,7 @@ A hub is started for a scan only when a conversation that can be read has change
 
 **The plan name comes from a second request, made once per sign-in.** After the first successful reading the token also goes to `https://api.anthropic.com/api/oauth/profile`, which the official Claude Code extension reads for account details. The sign-in stores only an internal plan identifier, which can stay the same when a plan is renamed; the profile carries the name claude.ai shows. That answer also names the account holder and organization; only the plan name is taken out of it. The request is repeated when Claude Code renews its token, and a failed one leaves the plan as the sign-in states it.
 
-**The request identifies itself as the Claude Code CLI.** It carries the user agent `claude-cli/<version> (external, cli)` because the service returns banked limit resets, the free resets shown under Settings > Usage on claude.ai, only to that client at or above a minimum version. The version is a pinned published release, or the newest Claude Code installed on this machine when that is newer: the official extension's bundled CLI, or a release under `~/.local/share/claude/versions`. Resets are only read and counted, never redeemed. If the service stops listing them, the credits line drops the resets and every other reading stays the same. If it refuses that request outright, the extension repeats it once without the resets query and user agent, and keeps sending the plain request for the rest of the session once that one succeeds.
+**The request identifies itself as the Claude Code CLI.** It carries the user agent `claude-cli/<version> (external, cli)` because the service returns banked limit resets, the free resets shown under Settings > Usage on claude.ai, only to that client at or above a minimum version. The version is a pinned published release, or the newest Claude Code installed on this machine when that is newer: the official extension's bundled CLI, or a release under `~/.local/share/claude/versions`. Resets are only read and counted, never redeemed: the tooltip's **Redeem on claude.ai** link opens `https://claude.ai/settings/usage` in your browser, where you redeem one yourself, and the extension sends nothing there. If the service stops listing them, the credits line drops the resets and every other reading stays the same. If it refuses that request outright, the extension repeats it once without the resets query and user agent, and keeps sending the plain request for the rest of the session once that one succeeds.
 
 The token is never logged, cached, or written back to shared state, settings, or the extension's secret storage. Caching it would create a second credential store that could become stale when Claude Code rotates the token or signs out. Reading the existing store when needed avoids that additional copy.
 
@@ -241,18 +267,97 @@ Normally, reading the item through `security` requires no authorization prompt b
 
 The extension distinguishes these outcomes through the exit code returned by `security`. Multi-window coordination ensures that only the window performing the account read can trigger the keychain request.
 
+#### When the usage service fails
+
+The Claude usage service sometimes refuses reads for a while, especially when several clients ask it often. While a read fails, the item can show one of two readings Claude Code itself left on this machine instead of keeping an old one or showing nothing. Both are figures for your account that Claude Code was given, not estimates from local activity, and neither makes a request.
+
+- They are used only while the read from the service fails. A working read is never replaced.
+- A reading from disk never displaces one from the service that is less than ten minutes old. Otherwise the later of the two is shown.
+- The tooltip names where the reading came from and when, above the failure, and the history icon appears once it is more than ten minutes old.
+
+**Claude Code's usage cache.** Claude Code saves the last answer it got from the same usage service in `~/.claude.json`, under `cachedUsageUtilization`, with the time it was fetched and the account it belongs to. The extension opens that file only while a read is failing, after the failed read and again whenever the file changes, and takes two things out of it: that entry, and the id of the account Claude Code is signed in with, so an entry saved for another account is ignored. Nothing else in the file, such as your projects, prompt history, or account details, is taken, kept, or shown. Claude Code refreshes the entry when its own usage view is opened, so it is often days old. The entry is not documented by Anthropic and can change or disappear with any Claude Code update. Set `agentUsageBar.claude.usageCacheFallback` to `false` in your user settings to stop the cache being used; it is a machine setting, so a workspace cannot turn it back on. With the cache off and no status line file set, the file is not opened at all.
+
+**A status line file.** Claude Code's terminal CLI hands a configured [status line](https://code.claude.com/docs/en/statusline) command the account's 5-hour and weekly limits, at the start of a session and after each reply. A short script can save them to a file for this extension to read. This is off until you set it up:
+
+1. Save one of the scripts below, for example as `~/.claude/agent-usage-bar-statusline.sh` or `agent-usage-bar-statusline.ps1`.
+2. Point Claude Code at it in `~/.claude/settings.json`, as its status line documentation describes, for example `"statusLine": { "type": "command", "command": "sh ~/.claude/agent-usage-bar-statusline.sh" }`. On Windows the command can be `powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/you/.claude/agent-usage-bar-statusline.ps1`.
+3. Set `agentUsageBar.claude.statusLineFile` to `~/.claude/agent-usage-bar/rate-limits.json` in your user settings.
+
+The POSIX script needs [`jq`](https://jqlang.org/):
+
+```sh
+#!/bin/sh
+# Claude Code status line: save the account limits for Agent Usage Bar, then print a status line.
+input=$(cat)
+file="$HOME/.claude/agent-usage-bar/rate-limits.json"
+limits=$(printf '%s' "$input" | jq -c '.rate_limits // empty')
+# The input names no account, so the signed-in one is copied from Claude Code's state file.
+account=$(jq -r '.oauthAccount.accountUuid // empty' "$HOME/.claude.json" 2>/dev/null)
+if [ -n "$limits" ] && [ -n "$account" ]; then
+  mkdir -p "$(dirname "$file")"
+  jq -cn --argjson at "$(date +%s)" --arg account "$account" --argjson limits "$limits" \
+    '{writtenAt: $at, accountUuid: $account, rate_limits: $limits}' >"$file.$$" &&
+    mv -f "$file.$$" "$file"
+fi
+# Print your status line here. To keep an existing script, pass it the same input:
+# printf '%s' "$input" | sh ~/.claude/my-statusline.sh
+printf '%s' "$input" | jq -r '.model.display_name // empty'
+```
+
+The PowerShell script works in Windows PowerShell 5.1 and PowerShell 7:
+
+```powershell
+# Claude Code status line: save the account limits for Agent Usage Bar, then print a status line.
+$text = [Console]::In.ReadToEnd()
+$data = $text | ConvertFrom-Json
+# The input names no account, so the signed-in one is copied from Claude Code's state file. That file
+# can hold keys differing only in case, which plain ConvertFrom-Json refuses.
+$account = $null
+try {
+  $raw = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $HOME '.claude.json')
+  if ($PSVersionTable.PSVersion.Major -ge 6) {
+    $state = $raw | ConvertFrom-Json -AsHashtable
+  } else {
+    Add-Type -AssemblyName System.Web.Extensions
+    $parser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $parser.MaxJsonLength = [int]::MaxValue
+    $state = $parser.DeserializeObject($raw)
+  }
+  $account = $state['oauthAccount']['accountUuid']
+} catch {}
+if ($data.rate_limits -and $account) {
+  $file = Join-Path $HOME '.claude\agent-usage-bar\rate-limits.json'
+  New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+  $json = @{
+    writtenAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    accountUuid = $account
+    rate_limits = $data.rate_limits
+  } | ConvertTo-Json -Depth 5 -Compress
+  $temp = "$file.$PID"
+  [IO.File]::WriteAllText($temp, $json)
+  if (Test-Path -LiteralPath $file) { [IO.File]::Replace($temp, $file, [NullString]::Value) } else { [IO.File]::Move($temp, $file) }
+}
+# Print your status line here. To keep an existing script, pass it the same input:
+# $text | powershell -NoProfile -File "$HOME\.claude\my-statusline.ps1"
+$data.model.display_name
+```
+
+Each script writes only the time, the id of the account Claude Code is signed in with, and the `rate_limits` object Claude Code gave it, to a temporary file it then renames over the old one, so the extension never reads half a file. Claude Code's input names no account, so the script takes the id from `~/.claude.json`, and the extension shows the file only while that id matches the account signed in now; to check it, the extension reads the id from `~/.claude.json` too, even when `agentUsageBar.claude.usageCacheFallback` is off. The extension only reads the file. It watches the file's folder, so a new file is shown within seconds, during a refusal wait too, without a request.
+
+Only the terminal CLI runs status line commands. The Claude Code extension for VS Code does not, so the file changes only while you use `claude` in a terminal. The file is dated when the script last ran, and Claude Code also runs it on events other than a reply, so the tooltip says the figures were _written_ then rather than calling them a reading as of that time. `agentUsageBar.claude.statusLineFile` is a machine setting, so a workspace's settings cannot point the extension at another file.
+
 ### Agent transcripts
 
 The extension watches `~/.codex/sessions` and `~/.claude/projects` for the fact that a `.jsonl` file changed, and `~/.gemini/antigravity/conversations` for the fact that any file in it changed. After the writes settle, that change requests a usage refresh. Antigravity's conversation files are never opened by this extension itself; see [Antigravity conversations](#antigravity-conversations) for what its hub is asked.
 
-**The Claude Code and Codex transcripts are also read, for the daily activity strip only.** They contain your prompts and your code, so what is taken out of them is worth stating exactly. Each line is parsed as JSON and one of two things is kept:
+**The Claude Code and Codex transcripts are also read, for the daily activity strip, and Codex's for the status item while Codex cannot be read.** They contain your prompts and your code, so what is taken out of them is worth stating exactly. Each line is parsed as JSON and one of two things is kept for the strip:
 
 | Provider | What is taken |
 | --- | --- |
 | Codex | The timestamp and `used_percent` of the weekly window that Codex records beside every token count. |
 | Claude Code | The timestamp, the message id, and the input, output, and cache-creation token counts of an assistant message. |
 
-Nothing else is read out of a parsed line, and no message, prompt, file path, or file content is kept, stored, logged, or shown. The daily totals that result are numbers per calendar day, and they are the only thing derived from a transcript that outlives the scan. Setting `agentUsageBar.showHistory` to `false` stops the extension from opening these files at all; the watching described above continues, because that is what keeps the live reading current.
+Nothing else is read out of a parsed line, and no message, prompt, file path, or file content is kept, stored, logged, or shown. The daily totals that result are numbers per calendar day, and they are the only thing derived from a transcript that outlives the scan. Setting `agentUsageBar.showHistory` to `false` stops the extension from opening these files at all, for the status item too; the watching described above continues, because that is what keeps the live reading current. What the status item takes from Codex's logs is described under [When Codex cannot be read](#when-codex-cannot-be-read), and `agentUsageBar.codex.sessionLogFallback` set to `false` stops only that.
 
 A first scan reads every transcript once. Later scans read only files modified since the last one, which is normally the session currently being written, and no scan runs within two minutes of another window's.
 
@@ -264,7 +369,7 @@ When the Anthropic usage endpoint refuses a read with a stated wait, that wait i
 
 ### What is stored, and what never leaves
 
-The Anthropic usage and profile endpoints are the extension's only remote network targets. Its one other request stays on this machine: the loopback address of the Antigravity hub it started itself. The extension opens files only for parsing and performs no direct filesystem writes.
+The Anthropic usage and profile endpoints are the extension's only remote network targets. The claude.ai usage page the tooltip links to is opened by your browser when you click it, not requested by the extension. Its one other request stays on this machine: the loopback address of the Antigravity hub it started itself. The extension opens files only for parsing and performs no direct filesystem writes.
 
 `npm run audit:bundle` checks the shipped code on every build. For the member-access forms produced by the current build, it rejects `node:fs` members outside the explicit read-only set. It permits only `spawn` from `node:child_process` and rejects literal `shell: true` options, and permits only `createServer` from `node:net`, which is how a free local port is found.
 
@@ -273,7 +378,7 @@ The shipped text leaves two things for code review to establish. The URL allowli
 It persists exactly three things, all through VS Code's own APIs:
 
 - Your settings, when you toggle a provider from the menu.
-- The last usage reading, so the other windows can show it — percentages, reset times, window lengths, and the plan name.
+- The last usage reading, so the other windows can show it — percentages, reset times, window lengths, the plan name, and for Codex the id of the account it belongs to.
 - One number per calendar day per provider, for the daily activity strip, kept for sixty days.
 
 No stored value contains a token, prompt, or file content. The extension has no telemetry, runtime dependency, custom credential path, or custom update mechanism. No prompt, source code, or file content is sent anywhere.

@@ -106,8 +106,10 @@ function parseSnapshot(value: unknown): UsageSnapshot | null {
         blocked: validLabel(value.blocked),
         credits: validLabel(value.credits),
         creditsExpireAt: creditsExpireAt === null ? null : new Date(creditsExpireAt),
+        resets: count(value.resets),
         fetchedAt: new Date(fetchedAt),
         source,
+        account: validLabel(value.account),
       };
 }
 
@@ -158,8 +160,10 @@ function serialize(entry: SharedEntry): Record<string, unknown> {
       blocked: snapshot.blocked,
       credits: snapshot.credits,
       creditsExpireAt: snapshot.creditsExpireAt?.getTime() ?? null,
+      resets: snapshot.resets ?? 0,
       fetchedAt: snapshot.fetchedAt.getTime(),
       source: snapshot.source,
+      account: snapshot.account ?? null,
     },
   };
 }
