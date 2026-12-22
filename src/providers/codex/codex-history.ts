@@ -33,7 +33,10 @@ function weeklyPercent(limits: Record<string, unknown>): number | null {
   return null;
 }
 
-export function codexSample(line: string): UsageSample | null {
+/** The time and `rate_limits` object of a line that records them, or null for any other line. */
+export function rateLimitsRecord(
+  line: string,
+): { at: Date; limits: Record<string, unknown> } | null {
   // Most transcript lines are message content; the substring test keeps them out of the parser.
   if (!line.includes(MARKER)) {
     return null;
@@ -49,11 +52,13 @@ export function codexSample(line: string): UsageSample | null {
   }
   const at = validDate(record.timestamp);
   const limits = record.payload.rate_limits;
-  if (!at || !isRecord(limits)) {
-    return null;
-  }
-  const usedPercent = weeklyPercent(limits);
-  return usedPercent === null ? null : { at: at.getTime(), usedPercent };
+  return at && isRecord(limits) ? { at, limits } : null;
+}
+
+export function codexSample(line: string): UsageSample | null {
+  const record = rateLimitsRecord(line);
+  const usedPercent = record ? weeklyPercent(record.limits) : null;
+  return record && usedPercent !== null ? { at: record.at.getTime(), usedPercent } : null;
 }
 
 export async function scanCodexHistory(

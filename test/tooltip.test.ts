@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import type { ExtensionConfiguration } from "../src/core/configuration";
 import { HISTORY_LEVELS, localDay, shiftDay, type DailyTotals } from "../src/history/history";
 import { buildMessageTooltip, buildTooltip, escapeHtml, TOOLTIP_COMMANDS } from "../src/ui/tooltip";
-import type { UsageSnapshot } from "../src/usage";
+import type { ResetExpiry, UsageSnapshot } from "../src/usage";
 import { isRecord } from "../src/validation";
 
 /**
@@ -73,6 +73,9 @@ function configure(overrides: Partial<ExtensionConfiguration> = {}): ExtensionCo
     antigravityLabel: "",
     refreshIntervalSeconds: 300,
     showHistory: true,
+    claudeStatusLineFile: "",
+    claudeUsageCacheFallback: true,
+    codexSessionLogFallback: true,
     theme: "dark",
     ...overrides,
   };
@@ -513,13 +516,56 @@ test("every element and every attribute the tooltip writes survives the renderer
   }
 });
 
-test("the only links on the tooltip are its own two commands", () => {
-  const links = [
-    ...tooltip({ blocked: "stopped", credits: "none" }, "failed").matchAll(/href="([^"]+)"/g),
-  ].map(([, target]) => target);
+const CLAUDE_PAGE = "https://claude.ai/settings/usage";
 
-  expect(links).toEqual(TOOLTIP_COMMANDS.map((command) => `command:${command}`));
-  expect(TOOLTIP_COMMANDS).toEqual(["agentUsageBar.refresh", "agentUsageBar.openSettings"]);
+function links(text: string): string[] {
+  return [...text.matchAll(/href="([^"]+)"/g)].map(([, target]) => target ?? "");
+}
+
+test("the only links on the tooltip are its own commands and the claude.ai usage page", () => {
+  const codex = { source: "codex-app-server", credits: null, resets: 2 } as const;
+  const claude = { credits: null, resets: 1 } as const;
+
+  expect(links(tooltip({ blocked: "stopped", credits: "none" }, "failed"))).toEqual(
+    TOOLTIP_COMMANDS.slice(0, 2).map((command) => `command:${command}`),
+  );
+  expect(links(tooltip(codex, "failed"))).toEqual(
+    TOOLTIP_COMMANDS.map((command) => `command:${command}`),
+  );
+  expect(links(tooltip(claude, "failed"))).toEqual([
+    ...TOOLTIP_COMMANDS.slice(0, 2).map((command) => `command:${command}`),
+    CLAUDE_PAGE,
+  ]);
+  expect(TOOLTIP_COMMANDS).toEqual([
+    "agentUsageBar.refresh",
+    "agentUsageBar.openSettings",
+    "agentUsageBar.codex.resetLimits",
+  ]);
+});
+
+test("a Claude reading links to claude.ai only while it holds a limit reset", () => {
+  const claude = { credits: null, resets: 1 } as const;
+
+  expect(links(tooltip(claude))).toContain(CLAUDE_PAGE);
+  expect(links(tooltip({ ...claude, credits: null, resets: 0 }))).not.toContain(CLAUDE_PAGE);
+  expect(links(tooltip({ ...claude, resets: undefined }))).not.toContain(CLAUDE_PAGE);
+  // Claude Code's own files hold no resets, and Codex credits are not redeemed on claude.ai.
+  for (const source of ["claude-status-line", "claude-usage-cache", "codex-app-server"] as const) {
+    expect(links(tooltip({ ...claude, source }))).not.toContain(CLAUDE_PAGE);
+  }
+});
+
+test("a Codex reading offers to spend a reset credit only while it holds one", () => {
+  const reset = "command:agentUsageBar.codex.resetLimits";
+  const codex = { source: "codex-app-server", credits: null, resets: 1 } as const;
+
+  expect(links(tooltip(codex))).toContain(reset);
+  expect(links(tooltip({ ...codex, credits: null, resets: 0 }))).not.toContain(reset);
+  // A reading without the count, such as one from an older version, offers nothing to spend.
+  expect(links(tooltip({ ...codex, resets: undefined }))).not.toContain(reset);
+  // Codex's own log holds no credits, and Claude's resets are not Codex's to spend.
+  expect(links(tooltip({ ...codex, source: "codex-session-log" }))).not.toContain(reset);
+  expect(links(tooltip({ ...codex, source: "claude-account-api" }))).not.toContain(reset);
 });
 
 test("nothing a provider says can arrive as markup, as an icon, or as a command", () => {
@@ -689,17 +735,128 @@ test("each optional line appears only when there is something to say", () => {
   expect(stopped).toContain("· 3 reset credits");
 });
 
-test("credits say when the soonest of them expires", () => {
-  const text = tooltip(
-    { credits: "2 reset credits", creditsExpireAt: new Date("2026-08-12T17:31:00Z") },
+function lapsing(moment: Date, resets = 1): ResetExpiry {
+  return { at: moment, count: resets };
+}
+
+function creditLines(text: string): string[] {
+  const drawn = drawnLines(text);
+  const credits = drawn.findIndex((line) => line.startsWith("  Credits"));
+  return drawn.slice(credits, credits + 5);
+}
+
+test("credits say when each of them expires, naming a shared date once", () => {
+  const options = { locale: "en-US-u-hc-h23" } as const;
+  const date = /\w+ \d+, \d\d:\d\d/.source;
+  const one = tooltip(
+    {
+      source: "codex-app-server",
+      credits: null,
+      resets: 1,
+      resetExpiries: [lapsing(new Date("2026-08-12T17:31:00Z"))],
+    },
     null,
-    { locale: "en-US-u-hc-h23" },
+    options,
+  );
+  const three = tooltip(
+    {
+      source: "codex-app-server",
+      credits: null,
+      resets: 3,
+      resetExpiries: [
+        lapsing(new Date("2026-08-12T17:31:00Z"), 2),
+        lapsing(new Date("2026-09-01T09:00:00Z")),
+      ],
+    },
+    null,
+    options,
   );
 
-  expect(drawnLines(text)).toContainEqual(
-    expect.stringMatching(/^ {2}Credits · 2 reset credits · expires \w+ \d+, \d\d:\d\d$/),
+  expect(creditLines(one)[0]).toMatch(
+    new RegExp(`^ {2}Credits · 1 reset credit · expires ${date}$`),
   );
-  expect(tooltip({ credits: "2 reset credits" })).not.toContain("expires");
+  const [credits, first, second] = creditLines(three);
+  expect(credits).toBe("  Credits · 3 reset credits");
+  expect(first).toMatch(new RegExp(`^ {2}2 expire ${date}$`));
+  expect(second).toMatch(new RegExp(`^ {2}1 expires ${date}$`));
+  expect(tooltip({ source: "codex-app-server", credits: null, resets: 2 })).not.toContain("expire");
+});
+
+test("one date that only some of the resets lapse on says how many", () => {
+  const options = { locale: "en-US-u-hc-h23" } as const;
+  const lapse = lapsing(new Date("2026-08-12T17:31:00Z"), 2);
+
+  expect(
+    creditLines(tooltip({ credits: null, resets: 3, resetExpiries: [lapse] }, null, options))[0],
+  ).toMatch(/^ {2}Credits · 3 limit resets · 2 expire \w+ \d+, \d\d:\d\d$/);
+  expect(
+    creditLines(tooltip({ credits: null, resets: 2, resetExpiries: [lapse] }, null, options))[0],
+  ).toMatch(/^ {2}Credits · 2 limit resets · expire \w+ \d+, \d\d:\d\d$/);
+});
+
+test("past three dates, the rest of the resets are counted, not listed", () => {
+  const day = (offset: number) => new Date(now.getTime() + offset * 86_400_000);
+  const lines = creditLines(
+    tooltip({
+      credits: null,
+      resets: 12,
+      resetExpiries: [1, 2, 3, 4].map((offset) => lapsing(day(offset), 3)),
+    }),
+  );
+
+  expect(lines.slice(1, 4).map((line) => line.trim().split(" ")[0])).toEqual(["3", "3", "3"]);
+  expect(lines[4]).toBe("  3 more");
+
+  // Times past those stored, and resets that never lapse, are in the rest too.
+  const cut = creditLines(
+    tooltip({
+      credits: null,
+      resets: 12,
+      resetExpiries: Array.from({ length: 10 }, (_, index) => lapsing(day(index + 1))),
+    }),
+  );
+  expect(cut[4]).toBe("  9 more");
+});
+
+test("a reset that lapsed since the reading is neither counted, dated, nor offered", () => {
+  const lapsed = new Date(now.getTime() - 60_000);
+  const later = new Date(now.getTime() + 86_400_000);
+  const codex = { source: "codex-app-server", credits: null, resets: 1 } as const;
+  const reset = "command:agentUsageBar.codex.resetLimits";
+
+  const gone = tooltip({ ...codex, resetExpiries: [lapsing(lapsed)] });
+  expect(gone).not.toContain("Credits");
+  expect(links(gone)).not.toContain(reset);
+  // A balance beside the resets stays when they are gone.
+  expect(
+    creditLines(tooltip({ ...codex, credits: "12.50", resetExpiries: [lapsing(lapsed)] }))[0],
+  ).toBe("  Credits · 12.50");
+
+  const left = tooltip({
+    ...codex,
+    resets: 4,
+    resetExpiries: [lapsing(lapsed, 3), lapsing(later)],
+  });
+  expect(creditLines(left)[0]).toMatch(/^ {2}Credits · 1 reset credit · expires /);
+  expect(links(left)).toContain(reset);
+  // The provider's count bounds the total, even where it dates more resets than that.
+  expect(
+    creditLines(
+      tooltip({ ...codex, resets: 2, resetExpiries: [lapsing(later), lapsing(later, 2)] }),
+    )[0],
+  ).toMatch(/^ {2}Credits · 2 reset credits/);
+  // Every counted reset lapsing together takes the offer away, however many there were.
+  expect(
+    links(tooltip({ ...codex, resets: 3, resetExpiries: [lapsing(lapsed, 3)] })),
+  ).not.toContain(reset);
+
+  // A reset with no date never lapses, so one dated reset lapsing leaves it to spend.
+  expect(links(tooltip({ ...codex, resets: 2, resetExpiries: [lapsing(lapsed)] }))).toContain(
+    reset,
+  );
+  expect(
+    links(tooltip({ credits: null, resets: 1, resetExpiries: [lapsing(lapsed)] })),
+  ).not.toContain(CLAUDE_PAGE);
 });
 
 test("a failed refresh is stated beside the reading it failed to replace", () => {
@@ -908,4 +1065,14 @@ test("a tooltip with no reading still says whose it is and offers a way back", (
   expect(text.endsWith("<h1></h1></div>")).toBe(true);
   expect(text).toContain("Codex is not signed in");
   expect(text).toContain(`href="command:${TOOLTIP_COMMANDS[0]}"`);
+});
+
+test("a fallback names where it came from, and a status line file says when it was written", () => {
+  expect(tooltip({ source: "claude-status-line" })).toContain(
+    "From Claude Code status line · written ",
+  );
+  expect(tooltip({ source: "claude-usage-cache" })).toContain(
+    "From Claude Code usage cache · as of ",
+  );
+  expect(tooltip({ source: "codex-session-log" })).toContain("From Codex session logs · as of ");
 });

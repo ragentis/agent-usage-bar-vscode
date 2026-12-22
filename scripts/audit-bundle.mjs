@@ -27,7 +27,14 @@ const ALLOWED_URLS = new Set([
   "https://api.anthropic.com/api/oauth/profile",
   "http://127.0.0.1",
 ]);
-const urls = [...new Set(bundle.match(/https?:\/\/[^\s"'`\\]+/g) ?? [])];
+// Pages the tooltip only links to, which the browser opens. Each is allowed solely as a written-out
+// anchor `href`, so the same address anywhere else in the bundle, such as in a request, still fails.
+const LINK_URLS = ["https://claude.ai/settings/usage"];
+const scanned = LINK_URLS.reduce(
+  (text, url) => text.replaceAll(`href="${url}"`, 'href=""'),
+  bundle,
+);
+const urls = [...new Set(scanned.match(/https?:\/\/[^\s"'`\\]+/g) ?? [])];
 const unexpected = urls.filter((url) => !ALLOWED_URLS.has(url));
 if (unexpected.length > 0) {
   fail(`Network targets outside the allowlist: ${unexpected.join(", ")}`);

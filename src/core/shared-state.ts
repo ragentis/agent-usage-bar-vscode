@@ -1,7 +1,10 @@
 import {
   MAX_RETRY_WAIT_MS,
+  resetSummary,
+  soonestExpiries,
   type ProviderId,
   type ProviderView,
+  type ResetExpiry,
   type SnapshotSource,
   type UsageSnapshot,
   type UsageWindow,
@@ -97,18 +100,52 @@ function parseSnapshot(value: unknown): UsageSnapshot | null {
     return null;
   }
   const windows = value.windows.map(parseWindow).filter((window) => window !== null);
-  const creditsExpireAt = validMillis(value.creditsExpireAt);
+  // A version before every expiry was listed stored only the soonest, without a count. It is taken
+  // to cover every reset, as that version showed it, so a link is not offered past it.
+  const expiries = Array.isArray(value.resetExpiries)
+    ? value.resetExpiries.map(parseExpiry)
+    : [parseExpiry({ at: value.creditsExpireAt, count: Math.max(1, count(value.resets)) })];
+  const resets = count(value.resets);
+  const legacy = validLabel(value.credits);
+  // A version that wrote the reset count into `credits` wrote no `creditsBalance`. Where it also
+  // stored the count, its wording of the resets is taken out, so the count is kept for the next
+  // write and named once; without a count, the text is kept as it was shown.
+  const credits =
+    "creditsBalance" in value
+      ? validLabel(value.creditsBalance)
+      : resets > 0
+        ? withoutResets(legacy)
+        : legacy;
   return windows.length === 0
     ? null
     : {
         windows,
         plan: validLabel(value.plan),
         blocked: validLabel(value.blocked),
-        credits: validLabel(value.credits),
-        creditsExpireAt: creditsExpireAt === null ? null : new Date(creditsExpireAt),
+        credits,
+        resetExpiries: soonestExpiries(expiries.filter((expiry) => expiry !== null)),
+        resets,
         fetchedAt: new Date(fetchedAt),
         source,
+        account: validLabel(value.account),
       };
+}
+
+/** Removes the resets as `resetSummary` words them from text an earlier version stored. */
+function withoutResets(text: string | null): string | null {
+  const kept = (text ?? "")
+    .split(" · ")
+    .filter((part) => !/^\d+ (reset credit|limit reset)s?$/.test(part));
+  return kept.join(" · ") || null;
+}
+
+function parseExpiry(value: unknown): ResetExpiry | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const at = validMillis(value.at);
+  const resets = count(value.count);
+  return at === null || resets === 0 ? null : { at: new Date(at), count: resets };
 }
 
 function parseEntry(value: unknown): SharedEntry | null {
@@ -156,10 +193,22 @@ function serialize(entry: SharedEntry): Record<string, unknown> {
       })),
       plan: snapshot.plan,
       blocked: snapshot.blocked,
-      credits: snapshot.credits,
-      creditsExpireAt: snapshot.creditsExpireAt?.getTime() ?? null,
+      creditsBalance: snapshot.credits,
+      // Older versions show this text as it stands, so it still names the resets.
+      credits:
+        [snapshot.credits, resetSummary(snapshot.source, snapshot.resets ?? 0)]
+          .filter((part) => part !== null)
+          .join(" · ") || null,
+      resetExpiries: (snapshot.resetExpiries ?? []).map(({ at, count: resets }) => ({
+        at: at.getTime(),
+        count: resets,
+      })),
+      // Still written for windows on a version that reads only the soonest.
+      creditsExpireAt: snapshot.resetExpiries?.[0]?.at.getTime() ?? null,
+      resets: snapshot.resets ?? 0,
       fetchedAt: snapshot.fetchedAt.getTime(),
       source: snapshot.source,
+      account: snapshot.account ?? null,
     },
   };
 }
