@@ -9,7 +9,17 @@ export const PROVIDER_NAMES: Record<ProviderId, string> = {
 
 export type WindowKind = "session" | "weekly";
 
-export type SnapshotSource = "claude-account-api" | "codex-app-server" | "antigravity-hub";
+export type SnapshotSource =
+  | "claude-account-api"
+  | "codex-app-server"
+  | "antigravity-hub"
+  /** Read from disk by each window while the live read fails; never stored in shared state. */
+  | "claude-status-line"
+  | "claude-usage-cache"
+  | "codex-session-log";
+
+/** A reading older than this is marked as old, and a reading from disk may then take its place. */
+export const STALE_AFTER_MS = 10 * 60_000;
 
 export interface UsageWindow {
   kind: WindowKind;
@@ -27,10 +37,40 @@ export interface UsageSnapshot {
   /** Reason the account is stopped regardless of percentage, or null when it is running. */
   blocked: string | null;
   credits: string | null;
-  /** Expiry of the soonest credit that can still be spent; the summary carries how many there are. */
-  creditsExpireAt?: Date | null;
+  /**
+   * When the resets that can still be spent lapse, soonest first, with how many lapse at each time,
+   * for at most `MAX_RESET_EXPIRIES` times. A reset that never lapses is in none.
+   */
+  resetExpiries?: ResetExpiry[];
+  /** How many limit resets the account can still spend; the tooltip offers to spend one. */
+  resets?: number;
   fetchedAt: Date;
   source: SnapshotSource;
+  /** The account the reading belongs to, where the provider names it; a log is matched against it. */
+  account?: string | null;
+}
+
+export interface ResetExpiry {
+  at: Date;
+  count: number;
+}
+
+export const MAX_RESET_EXPIRIES = 10;
+
+/**
+ * Merges resets that lapse at the same time, soonest first, and keeps no more times than the
+ * tooltip can use, since a provider can state any number. Counts are kept whole, so a cut list
+ * never undercounts the times it keeps.
+ */
+export function soonestExpiries(expiries: ResetExpiry[]): ResetExpiry[] {
+  const counts = new Map<number, number>();
+  for (const { at, count } of expiries) {
+    counts.set(at.getTime(), (counts.get(at.getTime()) ?? 0) + count);
+  }
+  return [...counts]
+    .toSorted(([left], [right]) => left - right)
+    .slice(0, MAX_RESET_EXPIRIES)
+    .map(([at, count]) => ({ at: new Date(at), count }));
 }
 
 /** A new snapshot or the reason it is unavailable. Failures retain the last good snapshot. */
@@ -78,6 +118,23 @@ export function mergeView(
         verbatim: next.verbatim,
         absent: next.absent,
       };
+}
+
+/**
+ * What a failing provider shows: a reading from disk is dated by when its file was written, which can
+ * be later than when its figures were measured, so it never displaces a live reading younger than
+ * `STALE_AFTER_MS`, nor an older live reading it is not later than.
+ */
+export function shownSnapshot(
+  live: UsageSnapshot | null,
+  fromDisk: UsageSnapshot | null,
+  now = Date.now(),
+): UsageSnapshot | null {
+  if (!live || !fromDisk) {
+    return live ?? fromDisk;
+  }
+  const liveAt = live.fetchedAt.getTime();
+  return now - liveAt >= STALE_AFTER_MS && fromDisk.fetchedAt.getTime() > liveAt ? fromDisk : live;
 }
 
 /**

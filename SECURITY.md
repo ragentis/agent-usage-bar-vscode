@@ -10,11 +10,12 @@ Only the latest release is supported. Fixes ship in a new version rather than as
 
 ## Scope
 
-The extension has no telemetry, no owned service, and no runtime dependencies. It touches exactly three things outside itself, all to answer "how much of my plan is left":
+The extension has no telemetry, no owned service, and no runtime dependencies. It touches exactly four things outside itself, all to answer "how much of my plan is left":
 
 - It launches the Codex CLI directly, never through a shell, and speaks that CLI's own JSON-RPC protocol. Codex keeps custody of its credentials.
 - It sends the OAuth token Claude Code already stores to `https://api.anthropic.com/api/oauth/usage`, and once per sign-in to `https://api.anthropic.com/api/oauth/profile` for the plan name, read only. The token is never logged, cached, written back, or refreshed.
-- It reads the session transcripts both agents write under `~/.codex/sessions` and `~/.claude/projects`, to count how much was spent on each day. These files contain prompts and source code, so only two things are taken from a parsed line: the recorded rate-limit percentage and timestamp for Codex, and the recorded token counts, message id, and timestamp for Claude Code. Nothing else is read out, and no message, path, or file content is kept. Setting `agentUsageBar.showHistory` to `false` stops these files from being opened at all.
+- It reads the session transcripts both agents write under `~/.codex/sessions` and `~/.claude/projects`, to count how much was spent on each day. These files contain prompts and source code, so only two things are taken from a parsed line: the recorded rate-limit percentage and timestamp for Codex, and the recorded token counts, message id, and timestamp for Claude Code. Nothing else is read out, and no message, path, or file content is kept. Setting `agentUsageBar.showHistory` to `false` stops these files from being opened at all, including for the next item.
+- While Codex cannot be asked for a reading, it reads the newest rate-limit record in Codex's own session logs for the account Codex last reported, to show in the status item: the account id from a log's first line, and the record's time, window lengths, percentages, and reset times. Setting `agentUsageBar.codex.sessionLogFallback` to `false` stops only that.
 
 No prompt, source code, or file content is transmitted anywhere, and every file the extension opens is opened read only. It writes no files of its own. Through VS Code's own storage APIs it persists your settings, the last usage reading, and one number per calendar day per provider.
 

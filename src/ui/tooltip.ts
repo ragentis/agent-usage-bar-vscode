@@ -7,7 +7,7 @@ import {
   type DailyTotals,
   type HistoryStrip,
 } from "../history/history";
-import type { SnapshotSource, UsageSnapshot, WindowKind } from "../usage";
+import type { ResetExpiry, SnapshotSource, UsageSnapshot, WindowKind } from "../usage";
 import {
   formatMoment,
   formatPercent,
@@ -31,10 +31,33 @@ const SOURCE_TITLES: Record<SnapshotSource, string> = {
   "claude-account-api": "Claude account",
   "codex-app-server": "Codex account",
   "antigravity-hub": "Antigravity account",
+  "claude-status-line": "Claude Code status line",
+  "claude-usage-cache": "Claude Code usage cache",
+  "codex-session-log": "Codex session logs",
 };
 
+/**
+ * A status line file is dated by when its script last ran, which can be later than when its figures
+ * were measured, so it is not called a reading "as of" that time.
+ */
+function timeWord(source: SnapshotSource): string {
+  return source === "claude-status-line" ? "written" : "as of";
+}
+
 /** The only command links trusted tooltip Markdown may contain. */
-export const TOOLTIP_COMMANDS = ["agentUsageBar.refresh", "agentUsageBar.openSettings"] as const;
+export const TOOLTIP_COMMANDS = [
+  "agentUsageBar.refresh",
+  "agentUsageBar.openSettings",
+  "agentUsageBar.codex.resetLimits",
+] as const;
+
+/**
+ * The claude.ai page that lists limit resets and redeems them. The extension never redeems one: the
+ * page opens in the browser, signed in as the user. The address is written out inside the anchor
+ * because the bundle audit allows it there and nowhere else.
+ */
+const CLAUDE_REDEEM_LINK =
+  '<a href="https://claude.ai/settings/usage">$(link-external) Redeem on claude.ai</a>';
 
 // Chart colors are intended for filled shapes; outline colors may be muted by themes.
 const COLOR = {
@@ -250,6 +273,56 @@ function formatDate(date: Date, locale?: string): string {
   });
 }
 
+function total(expiries: ResetExpiry[]): number {
+  return expiries.reduce((sum, { count }) => sum + count, 0);
+}
+
+/** Resets that lapsed since the reading are left out; they can no longer be spent. */
+function unlapsed(snapshot: UsageSnapshot, now: Date): ResetExpiry[] {
+  return (snapshot.resetExpiries ?? []).filter(({ at }) => at.getTime() > now.getTime());
+}
+
+/** How many resets the reading counted have not lapsed since, dated or not. */
+function remaining(snapshot: UsageSnapshot, now: Date): number {
+  const listed = total(snapshot.resetExpiries ?? []);
+  return Math.max(snapshot.resets ?? listed, listed) - (listed - total(unlapsed(snapshot, now)));
+}
+
+/** Whether any reset the reading counted is still there to spend now. */
+function spendable(snapshot: UsageSnapshot, now: Date): boolean {
+  return (snapshot.resets ?? 0) > 0 && remaining(snapshot, now) > 0;
+}
+
+const LISTED_EXPIRY_LINES = 3;
+
+/** Resets that lapse at the same moment are counted together, soonest first. */
+function expiryGroups(expiries: ResetExpiry[], locale?: string): { date: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const { at, count } of expiries) {
+    const date = formatDate(at, locale);
+    counts.set(date, (counts.get(date) ?? 0) + count);
+  }
+  return [...counts].map(([date, count]) => ({ date, count }));
+}
+
+function expires(count: number): string {
+  return count === 1 ? "expires" : "expire";
+}
+
+/**
+ * A line per date, so a wrap can never part a date from its count. Past the dates listed, the rest
+ * are counted from the reading's total, which also holds resets the stored times were cut short of
+ * and resets that never lapse.
+ */
+function expiryLines(groups: { date: string; count: number }[], unspent: number): string[] {
+  const listed = groups.slice(0, LISTED_EXPIRY_LINES);
+  const shown = listed.map(({ date, count }) =>
+    dim(escapeHtml(`${count} ${expires(count)} ${date}`)),
+  );
+  const rest = unspent - listed.reduce((sum, { count }) => sum + count, 0);
+  return groups.length > LISTED_EXPIRY_LINES && rest > 0 ? [...shown, dim(`${rest} more`)] : shown;
+}
+
 function formatDay(day: string, locale?: string): string {
   return new Date(dayStart(day)).toLocaleDateString(locale, { month: "short", day: "numeric" });
 }
@@ -409,7 +482,7 @@ function footerBlock(
   const source = lines(
     dim(
       wrapped(
-        `From ${SOURCE_TITLES[snapshot.source]} · as of ${formatDate(snapshot.fetchedAt, locale)}${age ? ` · ${age}` : ""}`,
+        `From ${SOURCE_TITLES[snapshot.source]} · ${timeWord(snapshot.source)} ${formatDate(snapshot.fetchedAt, locale)}${age ? ` · ${age}` : ""}`,
       ),
     ),
   );
@@ -452,12 +525,24 @@ function cut(text: string): string {
   return `${space > 0 ? kept.slice(0, space) : kept}…`;
 }
 
-function actionsBlock(): string {
+/**
+ * A reading that holds a reset adds a way to spend it: the command for Codex, and for Claude the
+ * claude.ai page where resets are redeemed.
+ */
+function actionsBlock(snapshot: UsageSnapshot | null = null, now = new Date()): string {
   const link = (command: string, label: string): string =>
     `<a href="command:${command}">${label}</a>`;
-  return lines(
-    `${link(TOOLTIP_COMMANDS[0], "$(refresh) Refresh")}${INDENT}${dim("·")}${INDENT}${link(TOOLTIP_COMMANDS[1], "$(settings-gear) Settings")}`,
-  );
+  const links = [
+    link(TOOLTIP_COMMANDS[0], "$(refresh) Refresh"),
+    link(TOOLTIP_COMMANDS[1], "$(settings-gear) Settings"),
+  ];
+  if (snapshot?.source === "codex-app-server" && spendable(snapshot, now)) {
+    links.push(link(TOOLTIP_COMMANDS[2], "$(debug-restart) Reset limits"));
+  }
+  if (snapshot?.source === "claude-account-api" && spendable(snapshot, now)) {
+    links.push(CLAUDE_REDEEM_LINK);
+  }
+  return lines(links.join(`${INDENT}${dim("·")}${INDENT}`));
 }
 
 function tooltip(...blocks: string[]): string {
@@ -505,12 +590,20 @@ export function buildTooltip(
     blocks.push(AIR, activity);
   }
   if (snapshot.credits) {
-    const expiry = snapshot.creditsExpireAt
-      ? ` · expires ${formatDate(snapshot.creditsExpireAt, configuration.locale)}`
-      : "";
+    const groups = expiryGroups(unlapsed(snapshot, now), configuration.locale);
+    const [only] = groups;
+    // One date fits beside the count, which it names when some resets lapse at another time or
+    // none; several dates get a line each.
+    const inline =
+      groups.length === 1 && only
+        ? ` · ${only.count === (snapshot.resets ?? only.count) ? "" : `${only.count} `}${expires(only.count)} ${only.date}`
+        : "";
     blocks.push(
       GAP,
-      lines(`<b>Credits</b> ${dim(`· ${wrapped(`${snapshot.credits}${expiry}`, 10)}`)}`),
+      lines(
+        `<b>Credits</b> ${dim(`· ${wrapped(`${snapshot.credits}${inline}`, 10)}`)}`,
+        ...(groups.length > 1 ? expiryLines(groups, remaining(snapshot, now)) : []),
+      ),
     );
   }
   // PAD plus STEP creates the larger gap above the footer rule; EDGE plus STEP the one below it.
@@ -522,7 +615,7 @@ export function buildTooltip(
     STEP,
     footerBlock(snapshot, age, failure, configuration.locale),
     PAD,
-    actionsBlock(),
+    actionsBlock(snapshot, now),
     EDGE,
   );
   return tooltip(...blocks);

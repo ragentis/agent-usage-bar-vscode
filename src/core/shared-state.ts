@@ -1,7 +1,9 @@
 import {
   MAX_RETRY_WAIT_MS,
+  soonestExpiries,
   type ProviderId,
   type ProviderView,
+  type ResetExpiry,
   type SnapshotSource,
   type UsageSnapshot,
   type UsageWindow,
@@ -97,7 +99,11 @@ function parseSnapshot(value: unknown): UsageSnapshot | null {
     return null;
   }
   const windows = value.windows.map(parseWindow).filter((window) => window !== null);
-  const creditsExpireAt = validMillis(value.creditsExpireAt);
+  // A version before every expiry was listed stored only the soonest, without a count. It is taken
+  // to cover every reset, as that version showed it, so a link is not offered past it.
+  const expiries = Array.isArray(value.resetExpiries)
+    ? value.resetExpiries.map(parseExpiry)
+    : [parseExpiry({ at: value.creditsExpireAt, count: Math.max(1, count(value.resets)) })];
   return windows.length === 0
     ? null
     : {
@@ -105,10 +111,21 @@ function parseSnapshot(value: unknown): UsageSnapshot | null {
         plan: validLabel(value.plan),
         blocked: validLabel(value.blocked),
         credits: validLabel(value.credits),
-        creditsExpireAt: creditsExpireAt === null ? null : new Date(creditsExpireAt),
+        resetExpiries: soonestExpiries(expiries.filter((expiry) => expiry !== null)),
+        resets: count(value.resets),
         fetchedAt: new Date(fetchedAt),
         source,
+        account: validLabel(value.account),
       };
+}
+
+function parseExpiry(value: unknown): ResetExpiry | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const at = validMillis(value.at);
+  const resets = count(value.count);
+  return at === null || resets === 0 ? null : { at: new Date(at), count: resets };
 }
 
 function parseEntry(value: unknown): SharedEntry | null {
@@ -157,9 +174,16 @@ function serialize(entry: SharedEntry): Record<string, unknown> {
       plan: snapshot.plan,
       blocked: snapshot.blocked,
       credits: snapshot.credits,
-      creditsExpireAt: snapshot.creditsExpireAt?.getTime() ?? null,
+      resetExpiries: (snapshot.resetExpiries ?? []).map(({ at, count: resets }) => ({
+        at: at.getTime(),
+        count: resets,
+      })),
+      // Still written for windows on a version that reads only the soonest.
+      creditsExpireAt: snapshot.resetExpiries?.[0]?.at.getTime() ?? null,
+      resets: snapshot.resets ?? 0,
       fetchedAt: snapshot.fetchedAt.getTime(),
       source: snapshot.source,
+      account: snapshot.account ?? null,
     },
   };
 }
