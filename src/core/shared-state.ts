@@ -108,6 +108,7 @@ function parseSnapshot(value: unknown): UsageSnapshot | null {
         creditsExpireAt: creditsExpireAt === null ? null : new Date(creditsExpireAt),
         fetchedAt: new Date(fetchedAt),
         source,
+        account: validLabel(value.account),
       };
 }
 
@@ -160,6 +161,7 @@ function serialize(entry: SharedEntry): Record<string, unknown> {
       creditsExpireAt: snapshot.creditsExpireAt?.getTime() ?? null,
       fetchedAt: snapshot.fetchedAt.getTime(),
       source: snapshot.source,
+      account: snapshot.account ?? null,
     },
   };
 }

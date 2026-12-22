@@ -9,7 +9,17 @@ export const PROVIDER_NAMES: Record<ProviderId, string> = {
 
 export type WindowKind = "session" | "weekly";
 
-export type SnapshotSource = "claude-account-api" | "codex-app-server" | "antigravity-hub";
+export type SnapshotSource =
+  | "claude-account-api"
+  | "codex-app-server"
+  | "antigravity-hub"
+  /** Read from disk by each window while the live read fails; never stored in shared state. */
+  | "claude-status-line"
+  | "claude-usage-cache"
+  | "codex-session-log";
+
+/** A reading older than this is marked as old, and a reading from disk may then take its place. */
+export const STALE_AFTER_MS = 10 * 60_000;
 
 export interface UsageWindow {
   kind: WindowKind;
@@ -31,6 +41,8 @@ export interface UsageSnapshot {
   creditsExpireAt?: Date | null;
   fetchedAt: Date;
   source: SnapshotSource;
+  /** The account the reading belongs to, where the provider names it; a log is matched against it. */
+  account?: string | null;
 }
 
 /** A new snapshot or the reason it is unavailable. Failures retain the last good snapshot. */
@@ -78,6 +90,23 @@ export function mergeView(
         verbatim: next.verbatim,
         absent: next.absent,
       };
+}
+
+/**
+ * What a failing provider shows: a reading from disk is dated by when its file was written, which can
+ * be later than when its figures were measured, so it never displaces a live reading younger than
+ * `STALE_AFTER_MS`, nor an older live reading it is not later than.
+ */
+export function shownSnapshot(
+  live: UsageSnapshot | null,
+  fromDisk: UsageSnapshot | null,
+  now = Date.now(),
+): UsageSnapshot | null {
+  if (!live || !fromDisk) {
+    return live ?? fromDisk;
+  }
+  const liveAt = live.fetchedAt.getTime();
+  return now - liveAt >= STALE_AFTER_MS && fromDisk.fetchedAt.getTime() > liveAt ? fromDisk : live;
 }
 
 /**

@@ -39,6 +39,9 @@ function configure(overrides: Partial<ExtensionConfiguration> = {}): ExtensionCo
     antigravityLabel: "",
     refreshIntervalSeconds: 300,
     showHistory: true,
+    claudeStatusLineFile: "",
+    claudeUsageCacheFallback: true,
+    codexSessionLogFallback: true,
     theme: "dark",
     ...overrides,
   };
