@@ -71,7 +71,7 @@ function parseCredits(
   rateLimits: Record<string, unknown>,
   value: unknown,
   now: Date,
-): { summary: string | null; expiresAt: Date | null } {
+): { summary: string | null; expiresAt: Date | null; resets: number } {
   const balance = creditBalance(rateLimits.credits);
   const resetCredits = isRecord(value) ? value : null;
   const count = typeof resetCredits?.availableCount === "number" ? resetCredits.availableCount : 0;
@@ -79,6 +79,7 @@ function parseCredits(
   return {
     summary: [balance, available].filter((part) => part !== null).join(" · ") || null,
     expiresAt: resetCredits && available ? nearestExpiry(resetCredits, now) : null,
+    resets: available ? count : 0,
   };
 }
 
@@ -103,7 +104,9 @@ export function parseRateLimitsResponse(value: unknown, fetchedAt: Date): UsageS
     blocked: blockedReason(rateLimits, windows),
     credits: credits.summary,
     creditsExpireAt: credits.expiresAt,
+    resets: credits.resets,
     fetchedAt,
     source: "codex-app-server",
+    account: validLabel(value.accountId),
   };
 }

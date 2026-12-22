@@ -1,9 +1,15 @@
 import * as vscode from "vscode";
 import { confirmAbsence } from "./core/presence";
 import { ReadCoordinator } from "./core/read-coordinator";
+import type { ExtensionConfiguration } from "./core/configuration";
 import { affectsSettings, readConfiguration } from "./core/settings";
 import { SharedUsageState } from "./core/shared-state";
-import { UsageBar, type ProviderDisplay, type ProviderPort } from "./core/usage-bar";
+import {
+  UsageBar,
+  type FallbackPort,
+  type ProviderDisplay,
+  type ProviderPort,
+} from "./core/usage-bar";
 import { FileWatcher } from "./core/watcher";
 import { HistoryService } from "./history/history-service";
 import { UsageHistoryState } from "./history/history-store";
@@ -16,11 +22,19 @@ import {
 } from "./providers/antigravity/antigravity";
 import { fetchClaudeUsage } from "./providers/claude/claude-api";
 import { nativeCliVersions, newestCliVersion } from "./providers/claude/claude-cli-version";
+import {
+  FileNameWatcher,
+  readClaudeFallback,
+  statusLinePath,
+  type FallbackOptions,
+} from "./providers/claude/claude-fallback";
 import { scanClaudeHistory } from "./providers/claude/claude-history";
-import { claudeDirectory, claudeSessionsPath } from "./providers/claude/claude";
+import { claudeDirectory, claudeSessionsPath, claudeStateFile } from "./providers/claude/claude";
 import { CodexAppServer, INSTALL_REMEDY, launchCodex } from "./providers/codex/codex-appserver";
 import { scanCodexHistory } from "./providers/codex/codex-history";
+import { readCodexSessionLog } from "./providers/codex/codex-session-log";
 import { codexDirectory, codexSessionsPath } from "./providers/codex/codex";
+import { resetCodexLimits } from "./ui/codex-reset";
 import { openSettings, showMenu } from "./ui/menu";
 import {
   createStatusBarItem,
@@ -64,6 +78,38 @@ function codexRemedy(): string {
     : "A remote window looks for Codex on the local machine, not on the remote host.";
 }
 
+function fallbackOptions(configuration: ExtensionConfiguration): FallbackOptions {
+  return {
+    statusLineFile: statusLinePath(configuration.claudeStatusLineFile),
+    usageCache: configuration.claudeUsageCacheFallback,
+  };
+}
+
+const claudeFallback: FallbackPort = {
+  read: (configuration) => readClaudeFallback(fallbackOptions(configuration)),
+  // The state file holds the cache and the signed-in account. Claude Code rewrites it often; a change
+  // is read only while the live read fails.
+  watcher: new FileNameWatcher(() => {
+    const { statusLineFile, usageCache } = fallbackOptions(readConfiguration());
+    return [statusLineFile, statusLineFile || usageCache ? claudeStateFile() : null];
+  }),
+};
+
+/** Turning the history strip off keeps every transcript closed, so it turns this off too. */
+function codexLogsWanted(configuration: ExtensionConfiguration): boolean {
+  return configuration.codexSessionLogFallback && configuration.showHistory;
+}
+
+const codexFallback: FallbackPort = {
+  // Settings are read again before each log, so a scan running when they are turned off stops.
+  read: async (configuration, live) =>
+    codexLogsWanted(configuration)
+      ? readCodexSessionLog(live, undefined, undefined, () => codexLogsWanted(readConfiguration()))
+      : null,
+  // The usage watcher already reads again when a log is written, and the disk follows a failed read.
+  watcher: { start: () => {}, stop: () => {}, dispose: () => {} },
+};
+
 function providers(onCodexPush: () => void): ProviderPort[] {
   const claudeWatcher = new FileWatcher({
     directory: claudeSessionsPath(),
@@ -97,6 +143,7 @@ function providers(onCodexPush: () => void): ProviderPort[] {
           claudeDirectory(),
         ),
       watcher: claudeWatcher,
+      fallback: claudeFallback,
     },
     {
       id: "codex",
@@ -112,6 +159,7 @@ function providers(onCodexPush: () => void): ProviderPort[] {
           codexDirectory(),
         ),
       watcher: codexWatcher,
+      fallback: codexFallback,
       stop: () => codexAppServer?.stop(),
       dispose: () => codexAppServer?.dispose(),
     },
@@ -172,6 +220,24 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("agentUsageBar.openSettings", () =>
       openSettings(context.extension.id),
     ),
+    vscode.commands.registerCommand("agentUsageBar.codex.resetLimits", async () => {
+      // A process of its own starts with the sign-in as it is now, where the polling one keeps the
+      // one it started with, and its lifetime is the command's, not the idle timer's.
+      const server = new CodexAppServer(
+        () => {},
+        () => launchCodex(codexExtensionDirectory()),
+        codexRemedy(),
+      );
+      try {
+        await resetCodexLimits(
+          () => server.readUsage(),
+          (account) => server.consumeResetCredit(account),
+          () => usageBar.refresh({ only: "codex", force: true, fresh: true }),
+        );
+      } finally {
+        server.dispose();
+      }
+    }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (affectsSettings(event)) {
         usageBar.handleConfigurationChange();

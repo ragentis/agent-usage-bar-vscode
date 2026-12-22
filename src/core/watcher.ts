@@ -17,6 +17,8 @@ export interface WatchTarget {
   directory: string;
   fileSuffix: string;
   recursive: boolean;
+  /** Report a change when the watch attaches after a retry, for a file written as its directory appears. */
+  reportReattach?: boolean;
 }
 
 export class FileWatcher {
@@ -25,11 +27,13 @@ export class FileWatcher {
   private debounceTimer: NodeJS.Timeout | null = null;
   private onChange: (() => void) | null = null;
   private retryDelayMs: number;
+  private retried = false;
 
   constructor(
     private readonly target: WatchTarget,
     private readonly debounceMs: number = CHANGE_DEBOUNCE_MS + Math.random() * CHANGE_JITTER_MS,
     private readonly baseRetryDelayMs: number = RETRY_DELAY_MS,
+    private readonly maxRetryDelayMs: number = MAX_RETRY_DELAY_MS,
   ) {
     this.retryDelayMs = baseRetryDelayMs;
   }
@@ -37,6 +41,7 @@ export class FileWatcher {
   start(onChange: () => void): void {
     this.stop();
     this.retryDelayMs = this.baseRetryDelayMs;
+    this.retried = false;
     this.onChange = onChange;
     this.open();
   }
@@ -74,6 +79,10 @@ export class FileWatcher {
         },
       );
       this.watcher.on("error", () => this.scheduleRetry());
+      if (this.retried && target.reportReattach) {
+        this.scheduleChange();
+      }
+      this.retried = false;
     } catch {
       this.scheduleRetry();
     }
@@ -93,7 +102,8 @@ export class FileWatcher {
       return;
     }
     const delay = this.retryDelayMs;
-    this.retryDelayMs = Math.min(delay * 2, MAX_RETRY_DELAY_MS);
+    this.retried = true;
+    this.retryDelayMs = Math.min(delay * 2, this.maxRetryDelayMs);
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
       this.open();
