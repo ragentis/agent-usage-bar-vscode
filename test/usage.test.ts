@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { mergeView, UnstartedWindows, type ProviderView, type UsageSnapshot } from "../src/usage";
+import {
+  mergeView,
+  shownSnapshot,
+  STALE_AFTER_MS,
+  UnstartedWindows,
+  type ProviderView,
+  type UsageSnapshot,
+} from "../src/usage";
 import { validLabel } from "../src/validation";
 
 const snapshot: UsageSnapshot = {
@@ -109,4 +116,28 @@ test("a moving reset date is recognised when the local clock is wrong", () => {
 test("a date from a window that ended is not compared with the next window", () => {
   expect(resetAfter(readingAt(0, 30 * 60_000, 40), readingAt(HOUR, 6 * HOUR))).toBeNull();
   expect(resetAfter(readingAt(0, null), readingAt(HOUR, 6 * HOUR))).toBeNull();
+});
+
+const LIVE_AT = snapshot.fetchedAt.getTime();
+
+function fromDisk(offsetMs: number): UsageSnapshot {
+  return { ...snapshot, source: "claude-status-line", fetchedAt: new Date(LIVE_AT + offsetMs) };
+}
+
+test("a reading from disk never displaces a live reading that is not yet old", () => {
+  expect(shownSnapshot(snapshot, fromDisk(60_000), LIVE_AT + 2 * 60_000)).toBe(snapshot);
+});
+
+test("once the live reading is old, a later reading from disk is shown and an earlier one is not", () => {
+  const old = LIVE_AT + STALE_AFTER_MS;
+  const later = fromDisk(60_000);
+  expect(shownSnapshot(snapshot, later, old)).toBe(later);
+  expect(shownSnapshot(snapshot, fromDisk(-60_000), old)).toBe(snapshot);
+});
+
+test("with only one of the two, that one is shown", () => {
+  const disk = fromDisk(0);
+  expect(shownSnapshot(null, disk)).toBe(disk);
+  expect(shownSnapshot(snapshot, null)).toBe(snapshot);
+  expect(shownSnapshot(null, null)).toBeNull();
 });

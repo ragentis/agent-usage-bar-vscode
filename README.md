@@ -2,7 +2,7 @@
 
 See Claude Code, Codex, and Antigravity usage, reset times, and pace directly in the VS Code status bar.
 
-Usage is read at the account level, not inferred from local activity, so activity from other machines, terminals, and editors is included.
+Usage is read at the account level, not inferred from local activity, so activity from other machines, terminals, and editors is included. When the Claude usage service fails, the last account reading Claude Code itself left on this machine can stand in, marked with its age; see [When the usage service fails](#when-the-usage-service-fails).
 
 No configuration is required. All three providers are enabled by default, an item appears for each agent found on this machine, and readings refresh automatically. See [Which items appear](#which-items-appear).
 
@@ -134,6 +134,8 @@ Run **Agent Usage Bar: Open settings**, or click any status bar item and pick **
 | `agentUsageBar.antigravity.label` | `""` | Text to show instead of the Antigravity mark. |
 | `agentUsageBar.locale` | `""` | Language tag for dates and times; empty follows VS Code. |
 | `agentUsageBar.refreshIntervalSeconds` | `300` | Background refresh interval, clamped to 30–3600. |
+| `agentUsageBar.claude.usageCacheFallback` | `true` | While the Claude usage service fails, show the reading Claude Code saved; see [When the usage service fails](#when-the-usage-service-fails). |
+| `agentUsageBar.claude.statusLineFile` | `""` | A file a Claude Code status line script writes the limits to; empty is off. |
 
 In `compact` mode, the item normally shows the shortest window. If a longer window triggers a warning or error color, it is shown instead so the highlighted state has a visible cause. A warning suppressed by `overPace` does not make the item switch windows.
 
@@ -240,6 +242,85 @@ Normally, reading the item through `security` requires no authorization prompt b
 | No answer within five seconds | Abandoned, and counted as a refusal. |
 
 The extension distinguishes these outcomes through the exit code returned by `security`. Multi-window coordination ensures that only the window performing the account read can trigger the keychain request.
+
+#### When the usage service fails
+
+The Claude usage service sometimes refuses reads for a while, especially when several clients ask it often. While a read fails, the item can show one of two readings Claude Code itself left on this machine instead of keeping an old one or showing nothing. Both are figures for your account that Claude Code was given, not estimates from local activity, and neither makes a request.
+
+- They are used only while the read from the service fails. A working read is never replaced.
+- A reading from disk never displaces one from the service that is less than ten minutes old. Otherwise the later of the two is shown.
+- The tooltip names where the reading came from and when, above the failure, and the history icon appears once it is more than ten minutes old.
+
+**Claude Code's usage cache.** Claude Code saves the last answer it got from the same usage service in `~/.claude.json`, under `cachedUsageUtilization`, with the time it was fetched and the account it belongs to. The extension opens that file only while a read is failing, after the failed read and again whenever the file changes, and takes two things out of it: that entry, and the id of the account Claude Code is signed in with, so an entry saved for another account is ignored. Nothing else in the file, such as your projects, prompt history, or account details, is taken, kept, or shown. Claude Code refreshes the entry when its own usage view is opened, so it is often days old. The entry is not documented by Anthropic and can change or disappear with any Claude Code update. Set `agentUsageBar.claude.usageCacheFallback` to `false` in your user settings to stop the cache being used; it is a machine setting, so a workspace cannot turn it back on. With the cache off and no status line file set, the file is not opened at all.
+
+**A status line file.** Claude Code's terminal CLI hands a configured [status line](https://code.claude.com/docs/en/statusline) command the account's 5-hour and weekly limits, at the start of a session and after each reply. A short script can save them to a file for this extension to read. This is off until you set it up:
+
+1. Save one of the scripts below, for example as `~/.claude/agent-usage-bar-statusline.sh` or `agent-usage-bar-statusline.ps1`.
+2. Point Claude Code at it in `~/.claude/settings.json`, as its status line documentation describes, for example `"statusLine": { "type": "command", "command": "sh ~/.claude/agent-usage-bar-statusline.sh" }`. On Windows the command can be `powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/you/.claude/agent-usage-bar-statusline.ps1`.
+3. Set `agentUsageBar.claude.statusLineFile` to `~/.claude/agent-usage-bar/rate-limits.json` in your user settings.
+
+The POSIX script needs [`jq`](https://jqlang.org/):
+
+```sh
+#!/bin/sh
+# Claude Code status line: save the account limits for Agent Usage Bar, then print a status line.
+input=$(cat)
+file="$HOME/.claude/agent-usage-bar/rate-limits.json"
+limits=$(printf '%s' "$input" | jq -c '.rate_limits // empty')
+# The input names no account, so the signed-in one is copied from Claude Code's state file.
+account=$(jq -r '.oauthAccount.accountUuid // empty' "$HOME/.claude.json" 2>/dev/null)
+if [ -n "$limits" ] && [ -n "$account" ]; then
+  mkdir -p "$(dirname "$file")"
+  jq -cn --argjson at "$(date +%s)" --arg account "$account" --argjson limits "$limits" \
+    '{writtenAt: $at, accountUuid: $account, rate_limits: $limits}' >"$file.$$" &&
+    mv -f "$file.$$" "$file"
+fi
+# Print your status line here. To keep an existing script, pass it the same input:
+# printf '%s' "$input" | sh ~/.claude/my-statusline.sh
+printf '%s' "$input" | jq -r '.model.display_name // empty'
+```
+
+The PowerShell script works in Windows PowerShell 5.1 and PowerShell 7:
+
+```powershell
+# Claude Code status line: save the account limits for Agent Usage Bar, then print a status line.
+$text = [Console]::In.ReadToEnd()
+$data = $text | ConvertFrom-Json
+# The input names no account, so the signed-in one is copied from Claude Code's state file. That file
+# can hold keys differing only in case, which plain ConvertFrom-Json refuses.
+$account = $null
+try {
+  $raw = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $HOME '.claude.json')
+  if ($PSVersionTable.PSVersion.Major -ge 6) {
+    $state = $raw | ConvertFrom-Json -AsHashtable
+  } else {
+    Add-Type -AssemblyName System.Web.Extensions
+    $parser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $parser.MaxJsonLength = [int]::MaxValue
+    $state = $parser.DeserializeObject($raw)
+  }
+  $account = $state['oauthAccount']['accountUuid']
+} catch {}
+if ($data.rate_limits -and $account) {
+  $file = Join-Path $HOME '.claude\agent-usage-bar\rate-limits.json'
+  New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+  $json = @{
+    writtenAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    accountUuid = $account
+    rate_limits = $data.rate_limits
+  } | ConvertTo-Json -Depth 5 -Compress
+  $temp = "$file.$PID"
+  [IO.File]::WriteAllText($temp, $json)
+  if (Test-Path -LiteralPath $file) { [IO.File]::Replace($temp, $file, [NullString]::Value) } else { [IO.File]::Move($temp, $file) }
+}
+# Print your status line here. To keep an existing script, pass it the same input:
+# $text | powershell -NoProfile -File "$HOME\.claude\my-statusline.ps1"
+$data.model.display_name
+```
+
+Each script writes only the time, the id of the account Claude Code is signed in with, and the `rate_limits` object Claude Code gave it, to a temporary file it then renames over the old one, so the extension never reads half a file. Claude Code's input names no account, so the script takes the id from `~/.claude.json`, and the extension shows the file only while that id matches the account signed in now; to check it, the extension reads the id from `~/.claude.json` too, even when `agentUsageBar.claude.usageCacheFallback` is off. The extension only reads the file. It watches the file's folder, so a new file is shown within seconds, during a refusal wait too, without a request.
+
+Only the terminal CLI runs status line commands. The Claude Code extension for VS Code does not, so the file changes only while you use `claude` in a terminal. The file is dated when the script last ran, and Claude Code also runs it on events other than a reply, so the tooltip says the figures were _written_ then rather than calling them a reading as of that time. `agentUsageBar.claude.statusLineFile` is a machine setting, so a workspace's settings cannot point the extension at another file.
 
 ### Agent transcripts
 

@@ -27,6 +27,8 @@ const SETTINGS: ExtensionConfiguration = {
   antigravityLabel: "",
   refreshIntervalSeconds: 300,
   showHistory: true,
+  claudeStatusLineFile: "",
+  claudeUsageCacheFallback: true,
   theme: "dark",
 };
 

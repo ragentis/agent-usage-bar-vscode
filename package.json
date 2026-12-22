@@ -293,6 +293,23 @@
           "maximum": 3600,
           "order": 15,
           "description": "How often to re-read usage in the background, so this mainly covers usage spent on other machines or in other clients. Local agent activity also triggers a refresh, and no automatic read happens less than a minute after the last one."
+        },
+        "agentUsageBar.claude.usageCacheFallback": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "order": 16,
+          "markdownDescription": "While the Claude usage service fails or refuses, show the last usage reading Claude Code itself saved in `~/.claude.json`, with its age. Only that entry and the signed-in account's id are read from the file. Claude Code saves it when its own usage view is opened, so it is often days old. Set it in your user settings; a workspace cannot set it. See [When the usage service fails](https://github.com/ragentis/agent-usage-bar-vscode#when-the-usage-service-fails)."
+        },
+        "agentUsageBar.claude.statusLineFile": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "order": 17,
+          "examples": [
+            "~/.claude/agent-usage-bar/rate-limits.json"
+          ],
+          "markdownDescription": "A file your Claude Code status line script writes the account's 5-hour and weekly limits to, shown while the Claude usage service fails or refuses. Empty is off. Only the terminal CLI runs status line scripts, not the Claude Code extension for VS Code. Set it in your user settings; a workspace cannot set it. See [When the usage service fails](https://github.com/ragentis/agent-usage-bar-vscode#when-the-usage-service-fails) for the script."
         }
       }
     }

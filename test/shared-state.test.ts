@@ -374,3 +374,16 @@ test("what this window publishes is the shape v1 names", async () => {
     },
   });
 });
+
+test.each(["claude-status-line", "claude-usage-cache"] as const)(
+  "a %s reading is each window's own and is never taken from storage",
+  async (source) => {
+    const shared = new SharedUsageState(memento());
+    await shared.publish("claude", {
+      owner: "abc",
+      view: { snapshot: { ...snapshot, source }, message: "Rate limited by the usage service." },
+      retryAt: null,
+    });
+    expect(shared.read("claude")?.view.snapshot).toBeNull();
+  },
+);

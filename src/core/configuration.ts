@@ -26,6 +26,9 @@ export interface ExtensionConfiguration {
   antigravityLabel: string;
   refreshIntervalSeconds: number;
   showHistory: boolean;
+  /** As the user typed it; `claude-fallback.ts` resolves it to a path. Empty is off. */
+  claudeStatusLineFile: string;
+  claudeUsageCacheFallback: boolean;
   theme: ThemeKind;
 }
 
@@ -76,6 +79,10 @@ function locale(value: unknown): string | undefined {
   }
 }
 
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 function bounded(value: number, fallback: number, minimum: number, maximum: number): number {
   return Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback;
 }
@@ -117,6 +124,8 @@ export function resolveConfiguration(
       MAX_REFRESH_INTERVAL_SECONDS,
     ),
     showHistory: read("showHistory", true),
+    claudeStatusLineFile: text(read("claude.statusLineFile", "")),
+    claudeUsageCacheFallback: read("claude.usageCacheFallback", true),
     theme,
   };
 }
@@ -136,6 +145,12 @@ const PRESENTATION_KEYS = [
   "theme",
 ] as const satisfies readonly (keyof ExtensionConfiguration)[];
 
+/** Where a reading from disk comes from. */
+const FALLBACK_KEYS = [
+  "claudeStatusLineFile",
+  "claudeUsageCacheFallback",
+] as const satisfies readonly (keyof ExtensionConfiguration)[];
+
 /**
  * Only source changes require fresh provider data. The interval is read again whenever due time is
  * calculated, so changing it needs no immediate refresh.
@@ -152,4 +167,12 @@ export function configurationEffect(
     return "refresh";
   }
   return PRESENTATION_KEYS.some((key) => previous[key] !== next[key]) ? "redraw" : "none";
+}
+
+/** A change here needs the disk read again and its watchers restarted, but no provider request. */
+export function fallbackChanged(
+  previous: ExtensionConfiguration,
+  next: ExtensionConfiguration,
+): boolean {
+  return FALLBACK_KEYS.some((key) => previous[key] !== next[key]);
 }
