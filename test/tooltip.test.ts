@@ -841,8 +841,11 @@ test("the percentage mode the item uses is the one the tooltip explains", () => 
 });
 
 test("an age is stated beside the reading it belongs to, not on its own", () => {
-  expect(tooltip({}, null, {}, "2h ago")).toContain("as of ");
-  expect(tooltip({}, null, {}, "2h ago")).toContain(" · 2h ago");
+  // A longer date wraps the line, so the locale is one whose dates fit in every time zone.
+  const text = tooltip({}, null, { locale: "en-GB" }, "2h ago");
+
+  expect(text).toContain("as of ");
+  expect(text).toContain(" · 2h ago");
   expect(tooltip()).not.toContain("ago<");
 });
 
@@ -850,8 +853,8 @@ test("a configured locale writes every date in the tooltip", () => {
   const twelve = tooltip({}, null, { locale: "en-US-u-hc-h12" });
   const twentyFour = tooltip({}, null, { locale: "en-US-u-hc-h23" });
 
-  expect(windowBlock(twelve, "5-hour")).toContain("PM");
-  expect(windowBlock(twentyFour, "5-hour")).not.toContain("PM");
+  expect(windowBlock(twelve, "5-hour")).toMatch(/Resets .*(AM|PM)/);
+  expect(windowBlock(twentyFour, "5-hour")).not.toMatch(/Resets .*(AM|PM)/);
   expect(twelve).toMatch(/as of .*(AM|PM)/);
   expect(twentyFour).not.toMatch(/as of .*(AM|PM)/);
   const spent = { windows: [{ ...snapshot.windows[0]!, usedPercent: 60 }] };
